@@ -18,7 +18,7 @@ const firebaseConfig = {
 // Initialize Firebase
 const app = initializeApp(firebaseConfig);
 let analytics = null;
-if (typeof window !== 'undefined') {
+if (typeof window !== 'undefined' && typeof window.document !== 'undefined') {
   try {
     analytics = getAnalytics(app);
   } catch (e) {}

@@ -9,6 +9,298 @@ import { collection, doc, setDoc, getDocs, deleteDoc, onSnapshot } from 'firebas
 
 const DB_STORAGE_KEY = 'IMPACTEERS_DMS_STORE_V6_LIVE';
 
+export const DEFAULT_DRAFT_CATEGORIES = [
+  'Non-Disclosure Agreements (NDA)',
+  'Service Agreements',
+  'Consultancy Agreements',
+  'Employment and HR Documents',
+  'Vendor Agreements',
+  'Memorandum of Understanding (MOU)',
+  'Partnership Agreements',
+  'Legal Notices',
+  'Other Legal Templates'
+];
+
+export const DEFAULT_DRAFT_TEMPLATES = [
+  {
+    id: 'draft-msa-001',
+    title: 'Master Services Agreement (MSA) Standard Template',
+    category: 'Service Agreements',
+    description: 'Enterprise master framework contract for professional, technical, and managed software services with mutual liability caps and Net 30 payment milestones.',
+    fileFormat: 'DOCX',
+    fileName: 'Master_Services_Agreement_Standard_Template.docx',
+    fileSize: '1.2 MB',
+    dataUrl: null,
+    version: 'v1.0',
+    uploadedBy: 'Monisha',
+    uploadedById: 'usr-monisha',
+    uploadedByRole: 'Legal Manager',
+    createdAt: '2026-10-12T10:00:00.000Z',
+    updatedAt: '2026-10-12T10:00:00.000Z',
+    isArchived: false,
+    tags: ['Services', 'Bilateral', 'Standard Framework', 'Net 30'],
+    downloadCount: 28,
+    versionHistory: [
+      {
+        version: 'v1.0',
+        fileName: 'Master_Services_Agreement_Standard_Template.docx',
+        fileSize: '1.2 MB',
+        uploadedBy: 'Monisha',
+        uploadedAt: '2026-10-12T10:00:00.000Z',
+        notes: 'Initial standard legal draft template approved by Legal Team.'
+      }
+    ]
+  },
+  {
+    id: 'draft-nda-002',
+    title: 'Mutual Non-Disclosure Agreement (NDA)',
+    category: 'Non-Disclosure Agreements (NDA)',
+    description: 'Standard mutual confidentiality covenant protecting proprietary IP, source code, financial projections, and commercial discussions for a 3-year term.',
+    fileFormat: 'DOCX',
+    fileName: 'Mutual_NDA_Standard_Bilateral.docx',
+    fileSize: '840 KB',
+    dataUrl: null,
+    version: 'v2.0',
+    uploadedBy: 'Monisha',
+    uploadedById: 'usr-monisha',
+    uploadedByRole: 'Legal Manager',
+    createdAt: '2026-09-01T09:30:00.000Z',
+    updatedAt: '2026-11-04T11:15:00.000Z',
+    isArchived: false,
+    tags: ['NDA', 'Confidentiality', 'Mutual', 'IP Protection'],
+    downloadCount: 52,
+    versionHistory: [
+      {
+        version: 'v2.0',
+        fileName: 'Mutual_NDA_Standard_Bilateral.docx',
+        fileSize: '840 KB',
+        uploadedBy: 'Monisha',
+        uploadedAt: '2026-11-04T11:15:00.000Z',
+        notes: 'Updated Section 4 with statutory trade secret definition under 2026 guidelines.'
+      },
+      {
+        version: 'v1.0',
+        fileName: 'Mutual_NDA_Standard_Bilateral_v1.docx',
+        fileSize: '810 KB',
+        uploadedBy: 'Monisha',
+        uploadedAt: '2026-09-01T09:30:00.000Z',
+        notes: 'Initial baseline template.'
+      }
+    ]
+  },
+  {
+    id: 'draft-consultancy-003',
+    title: 'Independent Consultant Services Agreement',
+    category: 'Consultancy Agreements',
+    description: 'Specialist advisory and consultant engagement agreement with deliverable-based milestones, background IP retention, and work product assignment.',
+    fileFormat: 'DOCX',
+    fileName: 'Independent_Consultant_Agreement_Template.docx',
+    fileSize: '960 KB',
+    dataUrl: null,
+    version: 'v1.1',
+    uploadedBy: 'Monisha',
+    uploadedById: 'usr-monisha',
+    uploadedByRole: 'Legal Manager',
+    createdAt: '2026-10-05T14:00:00.000Z',
+    updatedAt: '2026-10-25T16:20:00.000Z',
+    isArchived: false,
+    tags: ['Consultancy', 'Advisory', 'Milestones', 'Work Product'],
+    downloadCount: 19,
+    versionHistory: [
+      {
+        version: 'v1.1',
+        fileName: 'Independent_Consultant_Agreement_Template.docx',
+        fileSize: '960 KB',
+        uploadedBy: 'Monisha',
+        uploadedAt: '2026-10-25T16:20:00.000Z',
+        notes: 'Added tax compliance indemnity and TDS clause clarification.'
+      },
+      {
+        version: 'v1.0',
+        fileName: 'Independent_Consultant_Agreement_Template_v1.docx',
+        fileSize: '930 KB',
+        uploadedBy: 'Monisha',
+        uploadedAt: '2026-10-05T14:00:00.000Z',
+        notes: 'Initial consultant draft template.'
+      }
+    ]
+  },
+  {
+    id: 'draft-hr-004',
+    title: 'Standard Employment Agreement & Offer Annexure',
+    category: 'Employment and HR Documents',
+    description: 'Comprehensive employment instrument covering probation terms, employee IP assignment, non-solicitation, and institutional code of ethics.',
+    fileFormat: 'DOCX',
+    fileName: 'Standard_Employment_Agreement_Annexure.docx',
+    fileSize: '1.4 MB',
+    dataUrl: null,
+    version: 'v1.0',
+    uploadedBy: 'Monisha',
+    uploadedById: 'usr-monisha',
+    uploadedByRole: 'Legal Manager',
+    createdAt: '2026-08-20T11:00:00.000Z',
+    updatedAt: '2026-08-20T11:00:00.000Z',
+    isArchived: false,
+    tags: ['HR', 'Employment', 'Offer', 'Non-Solicitation'],
+    downloadCount: 41,
+    versionHistory: [
+      {
+        version: 'v1.0',
+        fileName: 'Standard_Employment_Agreement_Annexure.docx',
+        fileSize: '1.4 MB',
+        uploadedBy: 'Monisha',
+        uploadedAt: '2026-08-20T11:00:00.000Z',
+        notes: 'Standard HR appointment template.'
+      }
+    ]
+  },
+  {
+    id: 'draft-vendor-005',
+    title: 'Vendor Procurement & Services Framework Agreement',
+    category: 'Vendor Agreements',
+    description: 'Standard procurement template for hardware, equipment, software licenses, and IT infrastructure vendors with SLA service credits.',
+    fileFormat: 'DOCX',
+    fileName: 'Vendor_Procurement_Framework_Agreement.docx',
+    fileSize: '1.1 MB',
+    dataUrl: null,
+    version: 'v1.2',
+    uploadedBy: 'Monisha',
+    uploadedById: 'usr-monisha',
+    uploadedByRole: 'Legal Manager',
+    createdAt: '2026-09-15T15:30:00.000Z',
+    updatedAt: '2026-11-02T13:45:00.000Z',
+    isArchived: false,
+    tags: ['Vendor', 'Procurement', 'SLA', 'Service Credits'],
+    downloadCount: 33,
+    versionHistory: [
+      {
+        version: 'v1.2',
+        fileName: 'Vendor_Procurement_Framework_Agreement.docx',
+        fileSize: '1.1 MB',
+        uploadedBy: 'Monisha',
+        uploadedAt: '2026-11-02T13:45:00.000Z',
+        notes: 'Reinforced 48-hour hardware replacement warranty provisions.'
+      }
+    ]
+  },
+  {
+    id: 'draft-mou-006',
+    title: 'Memorandum of Understanding (MOU) – Bilateral Collaboration',
+    category: 'Memorandum of Understanding (MOU)',
+    description: 'Non-binding bilateral memorandum to establish mutual collaboration, pilot project evaluations, and academic/commercial cooperation.',
+    fileFormat: 'DOCX',
+    fileName: 'MOU_Bilateral_Collaboration_Template.docx',
+    fileSize: '780 KB',
+    dataUrl: null,
+    version: 'v1.0',
+    uploadedBy: 'Monisha',
+    uploadedById: 'usr-monisha',
+    uploadedByRole: 'Legal Manager',
+    createdAt: '2026-10-01T10:15:00.000Z',
+    updatedAt: '2026-10-01T10:15:00.000Z',
+    isArchived: false,
+    tags: ['MOU', 'Collaboration', 'Preliminary', 'Non-Binding'],
+    downloadCount: 22,
+    versionHistory: [
+      {
+        version: 'v1.0',
+        fileName: 'MOU_Bilateral_Collaboration_Template.docx',
+        fileSize: '780 KB',
+        uploadedBy: 'Monisha',
+        uploadedAt: '2026-10-01T10:15:00.000Z',
+        notes: 'Standard bilateral MOU draft.'
+      }
+    ]
+  },
+  {
+    id: 'draft-partnership-007',
+    title: 'Strategic Commercial Partnership Agreement',
+    category: 'Partnership Agreements',
+    description: 'Formal commercial partnership agreement covering co-branding, joint lead generation, cross-marketing rights, and revenue share schedules.',
+    fileFormat: 'DOCX',
+    fileName: 'Commercial_Partnership_Agreement_Template.docx',
+    fileSize: '1.3 MB',
+    dataUrl: null,
+    version: 'v1.0',
+    uploadedBy: 'Monisha',
+    uploadedById: 'usr-monisha',
+    uploadedByRole: 'Legal Manager',
+    createdAt: '2026-10-18T12:00:00.000Z',
+    updatedAt: '2026-10-18T12:00:00.000Z',
+    isArchived: false,
+    tags: ['Partnership', 'Commercial', 'Revenue Share', 'Co-Marketing'],
+    downloadCount: 17,
+    versionHistory: [
+      {
+        version: 'v1.0',
+        fileName: 'Commercial_Partnership_Agreement_Template.docx',
+        fileSize: '1.3 MB',
+        uploadedBy: 'Monisha',
+        uploadedAt: '2026-10-18T12:00:00.000Z',
+        notes: 'Standard partnership template.'
+      }
+    ]
+  },
+  {
+    id: 'draft-notice-008',
+    title: 'Formal Legal Notice of Non-Compliance & Cure',
+    category: 'Legal Notices',
+    description: 'Authoritative formal demand notice for contractual breach or delayed SLA deliverables providing statutory 15-day rectification window.',
+    fileFormat: 'DOCX',
+    fileName: 'Legal_Notice_NonCompliance_Cure_Template.docx',
+    fileSize: '620 KB',
+    dataUrl: null,
+    version: 'v1.0',
+    uploadedBy: 'Monisha',
+    uploadedById: 'usr-monisha',
+    uploadedByRole: 'Legal Manager',
+    createdAt: '2026-10-28T09:00:00.000Z',
+    updatedAt: '2026-10-28T09:00:00.000Z',
+    isArchived: false,
+    tags: ['Notice', 'Demand Letter', 'Breach', 'Cure Period'],
+    downloadCount: 11,
+    versionHistory: [
+      {
+        version: 'v1.0',
+        fileName: 'Legal_Notice_NonCompliance_Cure_Template.docx',
+        fileSize: '620 KB',
+        uploadedBy: 'Monisha',
+        uploadedAt: '2026-10-28T09:00:00.000Z',
+        notes: 'Standard legal breach and cure notice.'
+      }
+    ]
+  },
+  {
+    id: 'draft-dpa-009',
+    title: 'Data Processing Agreement (DPA) & Privacy Addendum',
+    category: 'Other Legal Templates',
+    description: 'Data privacy addendum establishing cross-border data transfer security, breach notification within 6 hours, and audit rights.',
+    fileFormat: 'DOCX',
+    fileName: 'Data_Processing_Agreement_DPA_Template.docx',
+    fileSize: '1.1 MB',
+    dataUrl: null,
+    version: 'v1.0',
+    uploadedBy: 'Monisha',
+    uploadedById: 'usr-monisha',
+    uploadedByRole: 'Legal Manager',
+    createdAt: '2026-11-01T16:00:00.000Z',
+    updatedAt: '2026-11-01T16:00:00.000Z',
+    isArchived: false,
+    tags: ['Privacy', 'DPA', 'Security', 'Compliance'],
+    downloadCount: 26,
+    versionHistory: [
+      {
+        version: 'v1.0',
+        fileName: 'Data_Processing_Agreement_DPA_Template.docx',
+        fileSize: '1.1 MB',
+        uploadedBy: 'Monisha',
+        uploadedAt: '2026-11-01T16:00:00.000Z',
+        notes: 'Standard privacy compliance template.'
+      }
+    ]
+  }
+];
+
 export class LegalDatabase {
   constructor() {
     // Clear all legacy and stale stores if present in browser
@@ -23,7 +315,7 @@ export class LegalDatabase {
         'impacteers_dms_db'
       ];
       keysToPurge.forEach(k => localStorage.removeItem(k));
-    } catch (e) {}
+    } catch (e) { }
 
     this.data = this.loadFromStorage() || this.initializeSeedData();
     this.ensureSchema();
@@ -52,9 +344,9 @@ export class LegalDatabase {
   async syncToFirestore(collectionName, docId, documentData) {
     try {
       if (!dbFirestore) return;
-      
+
       const safeData = JSON.parse(JSON.stringify(documentData));
-      
+
       if (safeData.attachedDocument && safeData.attachedDocument.dataUrl) {
         delete safeData.attachedDocument.dataUrl;
       }
@@ -66,6 +358,11 @@ export class LegalDatabase {
       }
       if (safeData.dataUrl) {
         delete safeData.dataUrl;
+      }
+      if (Array.isArray(safeData.documentVersions)) {
+        safeData.documentVersions.forEach(v => {
+          if (v && v.dataUrl) delete v.dataUrl;
+        });
       }
 
       await setDoc(doc(dbFirestore, collectionName, docId), safeData);
@@ -160,6 +457,22 @@ export class LegalDatabase {
           window.dispatchEvent(new CustomEvent('access:updated'));
         }
       }, (err) => console.warn('Access requests real-time sync notice:', err.message));
+
+      // 6. Real-time drafts listener
+      onSnapshot(collection(dbFirestore, 'drafts'), (snapshot) => {
+        const liveDrafts = [];
+        snapshot.forEach(d => {
+          const item = d.data();
+          if (item) liveDrafts.push({ id: d.id, ...item });
+        });
+        if (liveDrafts.length > 0) {
+          this.data.drafts = liveDrafts;
+          this.saveToStorage();
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('draft:updated'));
+          }
+        }
+      }, (err) => console.warn('Drafts real-time sync notice:', err.message));
     } catch (e) {
       console.warn('Real-time sync initialization skipped:', e);
     }
@@ -219,7 +532,7 @@ export class LegalDatabase {
           try {
             const raw = localStorage.getItem('IMPACTEERS_AUTH_USER');
             return raw ? JSON.parse(raw) : null;
-          } catch(e) { return null; }
+          } catch (e) { return null; }
         })();
 
         if (liveUsers.length > 0) {
@@ -259,7 +572,7 @@ export class LegalDatabase {
 
       this.saveToStorage();
       console.log(`Successfully hydrated from Firestore. Requests: ${this.data.requests.length}, Documents: ${this.data.documents.length}, Contracts: ${this.data.contracts.length}, Users: ${this.data.users.length}, AccessRequests: ${(this.data.access_requests || []).length}`);
-      
+
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('request:updated'));
         window.dispatchEvent(new CustomEvent('document:updated'));
@@ -267,7 +580,7 @@ export class LegalDatabase {
         window.dispatchEvent(new CustomEvent('user:updated'));
         window.dispatchEvent(new CustomEvent('access:updated'));
       }
-    } catch(e) {
+    } catch (e) {
       console.warn('Failed to fetch from Firestore:', e.message);
     }
   }
@@ -314,6 +627,9 @@ export class LegalDatabase {
     if (!Array.isArray(this.data.comments)) {
       this.data.comments = [];
     }
+    if (!Array.isArray(this.data.legalRemarks)) {
+      this.data.legalRemarks = [];
+    }
     if (!Array.isArray(this.data.requestTypes)) {
       this.data.requestTypes = [
         { id: 'rt-1', name: 'Draft a Document', slaDays: 3 },
@@ -325,6 +641,12 @@ export class LegalDatabase {
     }
     if (!Array.isArray(this.data.expiryAlertDays)) {
       this.data.expiryAlertDays = [90, 60, 30, 15, 7];
+    }
+    if (!Array.isArray(this.data.draft_categories) || this.data.draft_categories.length === 0) {
+      this.data.draft_categories = [...DEFAULT_DRAFT_CATEGORIES];
+    }
+    if (!Array.isArray(this.data.drafts) || this.data.drafts.length === 0) {
+      this.data.drafts = JSON.parse(JSON.stringify(DEFAULT_DRAFT_TEMPLATES));
     }
     this.saveToStorage();
   }
@@ -355,7 +677,9 @@ export class LegalDatabase {
       access_requests: [],
       notifications: [],
       auditLogs: [],
-      comments: []
+      comments: [],
+      draft_categories: [...DEFAULT_DRAFT_CATEGORIES],
+      drafts: JSON.parse(JSON.stringify(DEFAULT_DRAFT_TEMPLATES))
     };
   }
 }

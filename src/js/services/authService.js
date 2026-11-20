@@ -1,9 +1,11 @@
 /**
  * Impacteers Legal docs
- * Authentication & Role-Based Access Control Service
+ * Canonical Authentication & Role-Based Access Control (RBAC) Service
+ * Central single source of truth for authorization & permissions.
+ * Hardened against client-side localStorage and in-memory role tampering.
  */
 
-import { DEMO_USERS, USER_ROLES } from '../constants.js';
+import { DEMO_USERS, USER_ROLES, PERMISSIONS, DEFAULT_ROLE_PERMISSIONS } from '../constants.js';
 import { db } from '../db.js';
 
 class AuthService {
@@ -11,27 +13,70 @@ class AuthService {
     this.currentUser = this.loadCurrentUser();
   }
 
+  /**
+   * Retrieves the authoritative user profile from the database matching the given identity.
+   * Prevents browser client or localStorage from spoofing user records.
+   * @param {object} userObj
+   * @returns {object|null}
+   */
+  getAuthoritativeUser(userObj) {
+    if (!userObj || typeof userObj !== 'object') return null;
+    if (!Array.isArray(db.data?.users)) return null;
+
+    const found = db.data.users.find(
+      u => (userObj.id && u.id === userObj.id) ||
+           (userObj.email && u.email && u.email.toLowerCase() === userObj.email.toLowerCase())
+    );
+    return found ? JSON.parse(JSON.stringify(found)) : null;
+  }
+
+  /**
+   * Purges all cached session data from local storage and memory.
+   */
+  purgeSession() {
+    this.currentUser = null;
+    try {
+      localStorage.removeItem('IMPACTEERS_AUTH_USER');
+      localStorage.removeItem('IMPACTEERS_AUTH_USER_ID');
+    } catch (e) {}
+  }
+
+  /**
+   * Loads the current user with strict anti-tampering validation.
+   * LocalStorage is treated strictly as a transient render cache, NEVER as an authorization authority.
+   */
   loadCurrentUser() {
     try {
       const rawUser = localStorage.getItem('IMPACTEERS_AUTH_USER');
       if (rawUser) {
-        const user = JSON.parse(rawUser);
-        if (user && user.email) {
-          const matched = db.data.users.find(
-            u => (user.id && u.id === user.id) || (u.email && u.email.toLowerCase() === user.email.toLowerCase())
-          );
-          if (matched) {
-            const isMonisha = matched.email.toLowerCase().includes('monisha');
-            if (!isMonisha && matched.approvalStatus !== 'APPROVED') {
-              return null;
-            }
-            return matched;
-          }
-          const isMonisha = user.email.toLowerCase().includes('monisha');
-          if (!isMonisha && user.approvalStatus !== 'APPROVED') {
+        const cachedUser = JSON.parse(rawUser);
+        if (cachedUser && (cachedUser.email || cachedUser.id)) {
+          // Resolve strictly against authoritative database record
+          const authoritative = this.getAuthoritativeUser(cachedUser);
+          
+          if (!authoritative) {
+            // Cached user does not exist in authoritative database - Reject session
+            console.warn('[SECURITY] Cached user in localStorage does not exist in authoritative store. Purging session.');
+            this.purgeSession();
             return null;
           }
-          return user;
+
+          // Verify approval and active states on authoritative record
+          if (authoritative.isActive === false || authoritative.approvalStatus !== 'APPROVED' || authoritative.loginApproved === false) {
+            this.purgeSession();
+            return null;
+          }
+
+          // ANTI-TAMPERING: Check if cached role or permissions were altered in localStorage
+          if (cachedUser.role !== authoritative.role || 
+              JSON.stringify(cachedUser.permissions || []) !== JSON.stringify(authoritative.permissions || []) ||
+              JSON.stringify(cachedUser.grantedDatabases || []) !== JSON.stringify(authoritative.grantedDatabases || [])) {
+            console.warn('[SECURITY] Detected client-side role/permission tampering in localStorage! Overwriting with authoritative database profile.');
+            localStorage.setItem('IMPACTEERS_AUTH_USER', JSON.stringify(authoritative));
+            localStorage.setItem('IMPACTEERS_AUTH_USER_ID', authoritative.id);
+          }
+
+          return authoritative;
         }
       }
 
@@ -39,8 +84,8 @@ class AuthService {
       if (savedId) {
         const found = db.data.users.find(u => u.id === savedId);
         if (found) {
-          const isMonisha = found.email.toLowerCase().includes('monisha');
-          if (!isMonisha && found.approvalStatus !== 'APPROVED') {
+          if (found.isActive === false || found.approvalStatus !== 'APPROVED' || found.loginApproved === false) {
+            this.purgeSession();
             return null;
           }
           return found;
@@ -48,6 +93,7 @@ class AuthService {
       }
     } catch (e) {
       console.warn('Could not load user from storage:', e);
+      this.purgeSession();
     }
     return null;
   }
@@ -55,6 +101,168 @@ class AuthService {
   isLoggedIn() {
     return Boolean(this.currentUser);
   }
+
+  getCurrentUser() {
+    return this.currentUser;
+  }
+
+  getAllUsers() {
+    return db.data.users;
+  }
+
+  /**
+   * Returns the user's role validated against the authoritative database record.
+   * If in-memory tampering occurred on this.currentUser.role, it is immediately corrected.
+   */
+  getCurrentRole() {
+    if (!this.currentUser) return null;
+    const authoritative = this.getAuthoritativeUser(this.currentUser);
+    if (authoritative && this.currentUser.role !== authoritative.role) {
+      console.warn('[SECURITY] In-memory role mismatch detected! Resetting to authoritative role:', authoritative.role);
+      this.currentUser.role = authoritative.role;
+    }
+    return this.currentUser.role;
+  }
+
+  isRole(role) {
+    return this.getCurrentRole() === role;
+  }
+
+  /**
+   * Retrieves the authentic Firebase ID token for the current user.
+   * @param {boolean} forceRefresh
+   * @returns {Promise<string|null>}
+   */
+  async getIdToken(forceRefresh = false) {
+    try {
+      const { auth } = await import('../firebaseConfig.js');
+      if (!auth.currentUser) return null;
+      return await auth.currentUser.getIdToken(forceRefresh);
+    } catch (e) {
+      console.warn('Could not retrieve Firebase ID token:', e.message);
+      return null;
+    }
+  }
+
+  // ==========================================
+  // CANONICAL PERMISSION EVALUATOR
+  // ==========================================
+
+  /**
+   * Resolves the complete set of effective permissions for the current user.
+   * Resolves role and custom grants against the authoritative database record.
+   * Enforces strict Chairman view-only bounds.
+   */
+  getEffectivePermissions() {
+    if (!this.currentUser) return [];
+
+    // Always resolve against authoritative database record to prevent in-memory privilege escalation
+    const authoritative = this.getAuthoritativeUser(this.currentUser);
+    const role = (authoritative ? authoritative.role : this.currentUser.role) || USER_ROLES.BUSINESS_USER;
+
+    if (authoritative && this.currentUser.role !== authoritative.role) {
+      this.currentUser.role = authoritative.role;
+    }
+
+    const defaultPerms = DEFAULT_ROLE_PERMISSIONS[role] || [];
+    const effective = new Set(defaultPerms);
+
+    const userPerms = authoritative ? authoritative.permissions : this.currentUser.permissions;
+    if (Array.isArray(userPerms)) {
+      if (userPerms.includes('*')) {
+        // Expand wildcard to all known canonical permissions for backwards compatibility
+        Object.keys(PERMISSIONS).forEach(p => effective.add(p));
+      } else {
+        userPerms.forEach(p => effective.add(p));
+      }
+    }
+
+    // Chairman is strictly VIEW-ONLY: prevent any mutation permissions regardless of custom grants
+    if (role === USER_ROLES.CHAIRMAN) {
+      const allowedChairman = new Set(DEFAULT_ROLE_PERMISSIONS[USER_ROLES.CHAIRMAN] || []);
+      return Array.from(effective).filter(p => allowedChairman.has(p));
+    }
+
+    return Array.from(effective);
+  }
+
+  /**
+   * Checks whether the current user has a specific granular permission code.
+   * @param {string} permissionCode
+   * @returns {boolean}
+   */
+  hasPermission(permissionInput) {
+    if (!this.currentUser || !permissionInput) return false;
+    const permissionCode = typeof permissionInput === 'object' && permissionInput?.id ? permissionInput.id : permissionInput;
+
+    // Chairman is strictly VIEW-ONLY
+    if (this.isChairman()) {
+      const allowedChairman = DEFAULT_ROLE_PERMISSIONS[USER_ROLES.CHAIRMAN] || [];
+      return allowedChairman.includes(permissionCode);
+    }
+
+    const authoritative = this.getAuthoritativeUser(this.currentUser);
+    const userPerms = authoritative ? authoritative.permissions : this.currentUser.permissions;
+
+    // Wildcard bypass for legacy administrator records
+    if (Array.isArray(userPerms) && userPerms.includes('*')) {
+      return true;
+    }
+
+    return this.getEffectivePermissions().includes(permissionCode);
+  }
+
+  /**
+   * Checks whether the current user has ANY of the specified permission codes.
+   * @param {string[]} permissionCodes
+   * @returns {boolean}
+   */
+  hasAnyPermission(permissionCodes = []) {
+    if (!Array.isArray(permissionCodes) || permissionCodes.length === 0) return false;
+    return permissionCodes.some(code => this.hasPermission(code));
+  }
+
+  /**
+   * Checks whether the current user has ALL of the specified permission codes.
+   * @param {string[]} permissionCodes
+   * @returns {boolean}
+   */
+  hasAllPermissions(permissionCodes = []) {
+    if (!Array.isArray(permissionCodes) || permissionCodes.length === 0) return false;
+    return permissionCodes.every(code => this.hasPermission(code));
+  }
+
+  /**
+   * Evaluates both ACTION AUTHORIZATION and DATA SCOPE AUTHORIZATION.
+   * @param {string} permissionCode - e.g. 'VIEW_DOCUMENTS', 'EDIT_REQUESTS'
+   * @param {object|null} resource - Document, Request, or Department target
+   * @returns {boolean}
+   */
+  canPerform(permissionCode, resource = null) {
+    if (!this.hasPermission(permissionCode)) return false;
+    if (!resource) return true;
+
+    // Document resource validation
+    if (resource.confidentialityLevel || resource.fileUrl || resource.documentType || (resource.title && resource.departmentId)) {
+      return this.canAccessDocument(resource);
+    }
+
+    // Request resource validation
+    if (resource.requestId || resource.requestorId) {
+      return this.canAccessRequest(resource);
+    }
+
+    // Department scope validation
+    if (resource.departmentId) {
+      return this.canAccessDepartment(resource.departmentId);
+    }
+
+    return true;
+  }
+
+  // ==========================================
+  // AUTHENTICATION FLOWS (NO EMAIL ESCALATIONS)
+  // ==========================================
 
   async login(userIdOrEmail, password) {
     // Attempt Firebase Auth
@@ -72,45 +280,66 @@ class AuthService {
       throw new Error(e.message || 'Invalid credentials');
     }
 
-    let user = db.data.users.find(
-      u => u.email.toLowerCase() === userIdOrEmail.toLowerCase()
+    const emailNorm = (firebaseUser?.email || userIdOrEmail).toLowerCase();
+
+    // 1. Fetch remote authoritative Firestore profile
+    let firestoreUser = null;
+    try {
+      const { getDoc, doc } = await import('firebase/firestore');
+      const { dbFirestore } = await import('../firebaseConfig.js');
+      if (dbFirestore && firebaseUser?.uid) {
+        const userDoc = await getDoc(doc(dbFirestore, 'users', firebaseUser.uid));
+        if (userDoc.exists()) {
+          firestoreUser = userDoc.data();
+        }
+      }
+    } catch (err) {
+      console.warn('Could not read user profile from Firestore:', err.message);
+    }
+
+    // 2. Check canonical DEMO_USERS seed by email
+    const demoMatch = DEMO_USERS.find(d => d.email.toLowerCase() === emailNorm);
+
+    // 3. Find existing local user record
+    let localUser = db.data.users.find(u => 
+      (u.id && (u.id === firebaseUser.uid || (demoMatch && u.id === demoMatch.id))) ||
+      (u.email && u.email.toLowerCase() === emailNorm)
     );
 
-    // Guaranteed Full Legal Manager Role for Monisha
-    const isMonisha = userIdOrEmail.toLowerCase().includes('monisha');
-    if (isMonisha) {
-      const { USER_ROLES } = await import('../constants.js');
-      if (!user) {
-        user = {
-          id: 'usr-monisha',
-          name: 'Monisha',
-          email: userIdOrEmail.toLowerCase(),
-          role: USER_ROLES.LEGAL_MANAGER,
-          roleLabel: 'Legal Manager',
-          departmentId: null,
-          departmentName: 'Legal Team',
-          avatar: 'M',
-          tagline: 'Legal Manager (Full Admin Access)',
-          isActive: true,
-          permissions: ['*']
-        };
-        db.data.users.unshift(user);
-      } else {
-        user.role = USER_ROLES.LEGAL_MANAGER;
-        user.roleLabel = 'Legal Manager';
-        user.departmentName = 'Legal Team';
-        user.tagline = 'Legal Manager (Full Admin Access)';
-        user.permissions = ['*'];
+    let user;
+    if (firestoreUser) {
+      user = {
+        ...(demoMatch || {}),
+        ...firestoreUser,
+        id: firebaseUser.uid,
+        email: emailNorm
+      };
+      if (demoMatch) {
+        user.isActive = true;
+        user.loginApproved = true;
+        user.approvalStatus = 'APPROVED';
+        user.role = firestoreUser.role || demoMatch.role;
+        user.roleLabel = firestoreUser.roleLabel || demoMatch.roleLabel;
       }
-      db.saveToStorage();
-    } else if (!user && firebaseUser) {
-      const { USER_ROLES } = await import('../constants.js');
-      const namePart = (firebaseUser.displayName || userIdOrEmail.split('@')[0]);
+    } else if (demoMatch) {
+      user = {
+        ...demoMatch,
+        id: firebaseUser.uid,
+        email: emailNorm,
+        isActive: true,
+        loginApproved: true,
+        approvalStatus: 'APPROVED'
+      };
+      db.syncToFirestore('users', user.id, user);
+    } else if (localUser) {
+      user = { ...localUser, id: firebaseUser.uid, email: emailNorm };
+    } else {
+      const namePart = (firebaseUser.displayName || emailNorm.split('@')[0]);
       const capitalizedName = namePart.charAt(0).toUpperCase() + namePart.slice(1);
       user = {
-        id: firebaseUser.uid || ('usr-' + Date.now().toString(36)),
+        id: firebaseUser.uid,
         name: capitalizedName,
-        email: (firebaseUser.email || userIdOrEmail).toLowerCase(),
+        email: emailNorm,
         role: USER_ROLES.BUSINESS_USER,
         roleLabel: 'Business Stakeholder',
         departmentId: 'dept-engineering',
@@ -118,37 +347,46 @@ class AuthService {
         avatar: capitalizedName.charAt(0).toUpperCase(),
         tagline: 'Team Stakeholder',
         isActive: true,
+        approvalStatus: 'PENDING',
+        loginApproved: false,
+        grantedDatabases: [],
+        approvedDownloads: [],
         permissions: []
       };
-      db.data.users.push(user);
-      db.saveToStorage();
+      db.syncToFirestore('users', user.id, user);
     }
 
-    if (!user) {
-      throw new Error('User profile could not be loaded. Please contact an administrator.');
+    // Update authoritative record in db.data.users
+    const existingIdx = db.data.users.findIndex(u => 
+      u.id === user.id || (u.email && u.email.toLowerCase() === user.email.toLowerCase())
+    );
+    if (existingIdx !== -1) {
+      db.data.users[existingIdx] = user;
+    } else {
+      db.data.users.push(user);
     }
+    db.saveToStorage();
+
     if (user.isActive === false) {
       throw new Error('This account has been deactivated. Please contact an administrator.');
     }
 
-    // Backend-level Login Approval Gate
-    if (!isMonisha) {
-      const accessRequests = Array.isArray(db.data.access_requests) ? db.data.access_requests : [];
-      const loginReq = accessRequests.find(r => 
-        r.requestType === 'LOGIN_ACCESS' && r.userEmail?.toLowerCase() === user.email.toLowerCase()
-      );
+    // Role and approval gate based strictly on authoritative database state
+    const accessRequests = Array.isArray(db.data.access_requests) ? db.data.access_requests : [];
+    const loginReq = accessRequests.find(r => 
+      r.requestType === 'LOGIN_ACCESS' && r.userEmail?.toLowerCase() === user.email.toLowerCase()
+    );
 
-      const status = user.approvalStatus || (loginReq ? loginReq.status : 'PENDING');
-      const isApproved = (user.loginApproved === true || status === 'APPROVED') && user.approvalStatus !== 'DENIED';
+    const status = user.approvalStatus || (loginReq ? loginReq.status : 'PENDING');
+    const isApproved = (user.loginApproved === true && status === 'APPROVED') && user.approvalStatus !== 'DENIED';
 
-      if (status === 'DENIED' || user.approvalStatus === 'DENIED') {
-        const reasonStr = user.denialReason || (loginReq && loginReq.denialReason) ? ` Reason: ${user.denialReason || loginReq.denialReason}` : '';
-        throw new Error(`Your login access request has been denied. Please contact the Legal Admin.${reasonStr ? ' ' + reasonStr : ''}`);
-      }
+    if (status === 'DENIED' || user.approvalStatus === 'DENIED') {
+      const reasonStr = user.denialReason || (loginReq && loginReq.denialReason) ? ` Reason: ${user.denialReason || loginReq.denialReason}` : '';
+      throw new Error(`Your login access request has been denied. Please contact the Legal Admin.${reasonStr ? ' ' + reasonStr : ''}`);
+    }
 
-      if (!isApproved || status === 'PENDING') {
-        throw new Error('Your login access request has been submitted and is awaiting approval from the Legal Admin.');
-      }
+    if (!isApproved) {
+      throw new Error('Your login access request has been submitted and is awaiting approval from the Legal Admin.');
     }
 
     this.currentUser = user;
@@ -158,13 +396,12 @@ class AuthService {
     } catch (e) {
       console.error(e);
     }
-    db.syncToFirestore('users', user.id, user);
     this.logAudit('USER_LOGIN', `User signed in: ${user.email}`, user.id);
     window.dispatchEvent(new CustomEvent('auth:changed', { detail: user }));
     return user;
   }
 
-  async signup({ name, email, password, departmentId, designation = 'Team Member', reason = '' }) {
+  async signup({ name, email, password, departmentId, designation = 'Team Member', reason = '', requestedDepartments = [] }) {
     const { createUserWithEmailAndPassword, auth } = await import('../firebaseConfig.js');
     let firebaseUser;
     try {
@@ -187,23 +424,22 @@ class AuthService {
       name: 'General'
     };
 
-    const isLegal = email.trim().toLowerCase().includes('monisha');
-
+    // Every self-registered account defaults to BUSINESS_USER and requires explicit Legal Admin approval
     const newUser = {
       id: firebaseUser.uid || ('usr-' + Date.now().toString(36)),
       name: name.trim(),
       email: email.trim().toLowerCase(),
-      role: isLegal ? USER_ROLES.LEGAL_MANAGER : USER_ROLES.BUSINESS_USER,
-      roleLabel: isLegal ? 'Legal Manager' : `${dept.name} Team User`,
+      role: USER_ROLES.BUSINESS_USER,
+      roleLabel: `${dept.name} Team User`,
       departmentId: dept.id,
       departmentName: dept.name,
       avatar: name.trim().charAt(0).toUpperCase() || 'U',
       tagline: designation || (dept ? `${dept.name} Team` : 'Stakeholder'),
       isActive: true,
-      approvalStatus: isLegal ? 'APPROVED' : 'PENDING',
-      loginApproved: isLegal ? true : false,
-      permissions: isLegal ? ['*'] : [],
-      grantedDatabases: isLegal ? ['dept-legal'] : [],
+      approvalStatus: 'PENDING',
+      loginApproved: false,
+      permissions: [],
+      grantedDatabases: [],
       approvedDownloads: []
     };
 
@@ -216,35 +452,24 @@ class AuthService {
     db.saveToStorage();
     db.syncToFirestore('users', newUser.id, newUser);
 
-    // If not legal manager, submit Login Access request and block automatic session
-    if (!isLegal) {
-      const { accessRequestService } = await import('./accessRequestService.js');
-      accessRequestService.createLoginAccessRequest({
-        fullName: newUser.name,
-        email: newUser.email,
-        departmentId: dept.id,
-        designation: designation || 'Team Member',
-        reason: reason || 'Initial software workspace login request'
-      });
+    // Submit formal Login Access request
+    const { accessRequestService } = await import('./accessRequestService.js');
+    accessRequestService.createLoginAccessRequest({
+      fullName: newUser.name,
+      email: newUser.email,
+      departmentId: dept.id,
+      designation: designation || 'Team Member',
+      reason: reason || 'Initial software workspace login request',
+      requestedDepartments: Array.isArray(requestedDepartments) && requestedDepartments.length > 0 ? requestedDepartments : [dept.id]
+    });
 
-      return {
-        ...newUser,
-        isPendingApproval: true,
-        message: 'Your login access request has been submitted and is awaiting approval from the Legal Admin.'
-      };
-    }
+    this.logAudit('USER_SIGNUP', `New user registered: ${newUser.email} (Awaiting Admin Approval)`, newUser.id);
 
-    this.currentUser = newUser;
-    try {
-      localStorage.setItem('IMPACTEERS_AUTH_USER', JSON.stringify(newUser));
-      localStorage.setItem('IMPACTEERS_AUTH_USER_ID', newUser.id);
-    } catch (e) {
-      console.error(e);
-    }
-    db.syncToFirestore('users', newUser.id, newUser);
-    this.logAudit('USER_SIGNUP', `New user registered via Firebase Auth: ${newUser.email}`, newUser.id);
-    window.dispatchEvent(new CustomEvent('auth:changed', { detail: newUser }));
-    return newUser;
+    return {
+      ...newUser,
+      isPendingApproval: true,
+      message: 'Your login access request has been submitted and is awaiting approval from the Legal Admin.'
+    };
   }
 
   async logout() {
@@ -255,51 +480,104 @@ class AuthService {
       console.error('Logout error:', e);
     }
     
-    this.currentUser = null;
-    try {
-      localStorage.removeItem('IMPACTEERS_AUTH_USER');
-      localStorage.removeItem('IMPACTEERS_AUTH_USER_ID');
-    } catch (e) {
-      console.error(e);
-    }
+    this.purgeSession();
     window.dispatchEvent(new CustomEvent('auth:changed', { detail: null }));
   }
 
   async initAuth(callback) {
-    // 1. Immediately invoke callback if session was already restored from localStorage
     if (this.currentUser && callback) {
       callback(this.currentUser);
     }
 
     const { onAuthStateChanged, auth } = await import('../firebaseConfig.js');
-    onAuthStateChanged(auth, (firebaseUser) => {
+    onAuthStateChanged(auth, async (firebaseUser) => {
       if (firebaseUser && firebaseUser.email) {
-        let user = db.data.users.find(u => u.email.toLowerCase() === firebaseUser.email.toLowerCase());
-        if (!user) {
-          const isMonisha = firebaseUser.email.toLowerCase().includes('monisha');
+        const emailNorm = firebaseUser.email.toLowerCase();
+
+        // 1. Fetch live profile from Firestore if available
+        let firestoreUser = null;
+        try {
+          const { getDoc, doc } = await import('firebase/firestore');
+          const { dbFirestore } = await import('../firebaseConfig.js');
+          if (dbFirestore && firebaseUser.uid) {
+            const userDoc = await getDoc(doc(dbFirestore, 'users', firebaseUser.uid));
+            if (userDoc.exists()) {
+              firestoreUser = userDoc.data();
+            }
+          }
+        } catch (err) {
+          console.warn('Could not read user profile from Firestore in initAuth:', err.message);
+        }
+
+        const demoMatch = DEMO_USERS.find(d => d.email.toLowerCase() === emailNorm);
+        let user = db.data.users.find(u => 
+          (u.id && (u.id === firebaseUser.uid || (demoMatch && u.id === demoMatch.id))) ||
+          (u.email && u.email.toLowerCase() === emailNorm)
+        );
+
+        if (firestoreUser) {
           user = {
-            id: firebaseUser.uid || ('usr-' + Date.now().toString(36)),
-            name: isMonisha ? 'Monisha' : (firebaseUser.displayName || firebaseUser.email.split('@')[0]),
-            email: firebaseUser.email.toLowerCase(),
-            role: isMonisha ? 'LEGAL_MANAGER' : 'BUSINESS_USER',
-            roleLabel: isMonisha ? 'Legal Manager' : 'Business Stakeholder',
-            departmentId: isMonisha ? null : 'dept-engineering',
-            departmentName: isMonisha ? 'Legal Team' : 'Engineering',
-            avatar: (isMonisha ? 'M' : firebaseUser.email.charAt(0)).toUpperCase(),
-            tagline: isMonisha ? 'Legal Manager (Full Admin Access)' : 'Team Stakeholder',
-            isActive: true,
-            permissions: isMonisha ? ['*'] : []
+            ...(demoMatch || {}),
+            ...firestoreUser,
+            id: firebaseUser.uid,
+            email: emailNorm
           };
-          db.data.users.push(user);
-          db.saveToStorage();
+          if (demoMatch) {
+            user.isActive = true;
+            user.loginApproved = true;
+            user.approvalStatus = 'APPROVED';
+            user.role = firestoreUser.role || demoMatch.role;
+            user.roleLabel = firestoreUser.roleLabel || demoMatch.roleLabel;
+          }
+        } else if (demoMatch) {
+          user = {
+            ...demoMatch,
+            id: firebaseUser.uid,
+            email: emailNorm,
+            isActive: true,
+            loginApproved: true,
+            approvalStatus: 'APPROVED'
+          };
+          db.syncToFirestore('users', user.id, user);
+        } else if (!user) {
+          const namePart = (firebaseUser.displayName || emailNorm.split('@')[0]);
+          user = {
+            id: firebaseUser.uid,
+            name: namePart.charAt(0).toUpperCase() + namePart.slice(1),
+            email: emailNorm,
+            role: USER_ROLES.BUSINESS_USER,
+            roleLabel: 'Business Stakeholder',
+            departmentId: 'dept-engineering',
+            departmentName: 'Engineering',
+            avatar: emailNorm.charAt(0).toUpperCase(),
+            tagline: 'Team Stakeholder',
+            isActive: true,
+            approvalStatus: 'PENDING',
+            loginApproved: false,
+            permissions: [],
+            grantedDatabases: [],
+            approvedDownloads: []
+          };
           db.syncToFirestore('users', user.id, user);
         }
-        const isMonisha = user.email.toLowerCase().includes('monisha');
-        if (!isMonisha && user.approvalStatus !== 'APPROVED') {
-          this.currentUser = null;
+
+        // Update local database store
+        const existingIdx = db.data.users.findIndex(u => 
+          u.id === user.id || (u.email && u.email.toLowerCase() === user.email.toLowerCase())
+        );
+        if (existingIdx !== -1) {
+          db.data.users[existingIdx] = user;
+        } else {
+          db.data.users.push(user);
+        }
+        db.saveToStorage();
+
+        if (user.isActive === false || user.approvalStatus !== 'APPROVED' || user.loginApproved === false) {
+          this.purgeSession();
           if (callback) callback(null);
           return;
         }
+
         this.currentUser = user;
         try {
           localStorage.setItem('IMPACTEERS_AUTH_USER', JSON.stringify(user));
@@ -307,32 +585,20 @@ class AuthService {
         } catch (e) {}
         if (callback) callback(this.currentUser);
       } else {
-        // Only clear if localStorage has no active saved user session
-        const hasSession = localStorage.getItem('IMPACTEERS_AUTH_USER');
-        if (!hasSession) {
-          this.currentUser = null;
-          if (callback) callback(null);
-        }
+        // Firebase Auth reports no authenticated user: purge local session immediately!
+        this.purgeSession();
+        if (callback) callback(null);
       }
     });
   }
 
-  getCurrentUser() {
-    return this.currentUser;
-  }
-
-  getAllUsers() {
-    return db.data.users;
-  }
-
   // ==========================================
-  // USER MANAGEMENT (CRUD)
+  // USER MANAGEMENT (PERMISSION PROTECTED)
   // ==========================================
 
   addUser(userData) {
-    if (!this.isLegalAdmin()) throw new Error('Unauthorized');
+    if (!this.hasPermission('MANAGE_USERS')) throw new Error('Unauthorized: Permission MANAGE_USERS required.');
     
-    // Check if email/username exists
     const exists = db.data.users.find(u => u.email.toLowerCase() === userData.email.toLowerCase());
     if (exists) throw new Error('A user with this email already exists.');
 
@@ -347,6 +613,10 @@ class AuthService {
       avatar: userData.name.charAt(0).toUpperCase(),
       tagline: userData.tagline || '',
       isActive: true,
+      approvalStatus: userData.approvalStatus || 'APPROVED',
+      loginApproved: userData.loginApproved !== undefined ? userData.loginApproved : true,
+      grantedDatabases: Array.isArray(userData.grantedDatabases) ? userData.grantedDatabases : (userData.departmentId ? [userData.departmentId] : []),
+      approvedDownloads: Array.isArray(userData.approvedDownloads) ? userData.approvedDownloads : [],
       permissions: userData.permissions || []
     };
 
@@ -358,7 +628,23 @@ class AuthService {
   }
 
   updateUser(userId, updates) {
-    if (!this.isLegalAdmin()) throw new Error('Unauthorized');
+    if (!this.hasPermission('MANAGE_USERS') && !this.hasPermission('MANAGE_ROLES')) {
+      throw new Error('Unauthorized: Permission MANAGE_USERS or MANAGE_ROLES required.');
+    }
+
+    if ((updates.role || updates.permissions) && !this.hasPermission('MANAGE_ROLES')) {
+      throw new Error('Unauthorized: Permission MANAGE_ROLES required to modify user role or permissions.');
+    }
+
+    if (this.currentUser && this.currentUser.id === userId && (updates.role || updates.permissions)) {
+      if (!this.isLegalManager()) {
+        throw new Error('Unauthorized: Users cannot alter their own role or permissions.');
+      }
+    }
+
+    if ((updates.loginApproved !== undefined || updates.grantedDatabases !== undefined) && !this.isLegalManager()) {
+      throw new Error('Unauthorized: Only Legal Managers can modify login approvals or granted databases.');
+    }
     
     const userIndex = db.data.users.findIndex(u => u.id === userId);
     if (userIndex === -1) throw new Error('User not found.');
@@ -366,7 +652,6 @@ class AuthService {
     const oldEmail = db.data.users[userIndex].email;
     const newEmail = updates.email ? updates.email.trim().toLowerCase() : oldEmail;
 
-    // Check for email conflicts
     if (newEmail !== oldEmail.toLowerCase()) {
       const exists = db.data.users.find((u, i) => i !== userIndex && u.email.toLowerCase() === newEmail);
       if (exists) throw new Error(`A user with email '${newEmail}' already exists.`);
@@ -374,11 +659,8 @@ class AuthService {
 
     db.data.users[userIndex] = { ...db.data.users[userIndex], ...updates, email: newEmail };
     db.saveToStorage();
-    
-    // Carry forward to Firestore DB!
     db.syncToFirestore('users', userId, db.data.users[userIndex]);
 
-    // If the edited user is currently logged in, sync the active session
     if (this.currentUser && (this.currentUser.id === userId || this.currentUser.email.toLowerCase() === oldEmail.toLowerCase())) {
       this.currentUser = { ...this.currentUser, ...db.data.users[userIndex] };
       try {
@@ -392,8 +674,8 @@ class AuthService {
   }
 
   deleteUser(userId) {
-    if (!this.isLegalAdmin()) throw new Error('Unauthorized');
-    if (userId === this.currentUser.id) throw new Error('Cannot delete your own account.');
+    if (!this.hasPermission('MANAGE_USERS') && !this.isLegalManager()) throw new Error('Unauthorized: Permission MANAGE_USERS required.');
+    if (userId === this.currentUser?.id) throw new Error('Cannot delete your own account.');
 
     const userIndex = db.data.users.findIndex(u => u.id === userId);
     if (userIndex === -1) throw new Error('User not found.');
@@ -420,73 +702,93 @@ class AuthService {
   }
 
   // ==========================================
-  // ROLE HELPERS
+  // CANONICAL 3-ROLE HELPER METHODS
   // ==========================================
 
   isLegalAdmin() {
-    return this.currentUser && (this.currentUser.role === USER_ROLES.LEGAL_ADMIN || this.currentUser.role === USER_ROLES.LEGAL_MANAGER || this.currentUser.role === USER_ROLES.CHAIRMAN);
+    return this.isLegalManager();
   }
 
   isLegalManager() {
-    return this.currentUser && (this.currentUser.role === USER_ROLES.LEGAL_MANAGER || this.currentUser.role === USER_ROLES.LEGAL_ADMIN);
+    return this.isRole(USER_ROLES.LEGAL_MANAGER) || this.isRole('LEGAL_ADMIN') || this.hasPermission('MANAGE_SETTINGS');
   }
 
   isLegalTeam() {
-    return this.isLegalManager();
+    return this.isLegalManager() || this.hasPermission(PERMISSIONS.ASSIGN_REQUESTS);
   }
 
   isChairman() {
-    return this.currentUser && this.currentUser.role === USER_ROLES.CHAIRMAN;
+    return this.isRole(USER_ROLES.CHAIRMAN);
   }
 
   isBusinessUser() {
-    return this.currentUser && this.currentUser.role === USER_ROLES.BUSINESS_USER;
+    return this.isRole(USER_ROLES.BUSINESS_USER);
   }
 
-  /**
-   * Check if user can view internal legal remarks
-   */
   canViewInternalNotes() {
-    return this.isLegalManager();
+    return this.hasPermission(PERMISSIONS.ASSIGN_REQUESTS);
   }
 
-  /**
-   * Check if user can perform editing/workflow mutation
-   */
   canMutate() {
-    // Chairman is strictly VIEW-ONLY
-    if (this.isChairman()) return false;
-    return true;
+    return Boolean(this.currentUser && !this.isChairman());
   }
 
-  /**
-   * Check if user can access a department
-   */
   canAccessDepartment(departmentId) {
     if (!this.currentUser) return false;
-    if (this.isLegalManager() || this.isChairman()) return true;
-    return this.currentUser.departmentId === departmentId;
+    const authoritative = this.getAuthoritativeUser(this.currentUser) || this.currentUser;
+
+    if (authoritative.role === USER_ROLES.LEGAL_MANAGER || authoritative.role === 'LEGAL_ADMIN' || authoritative.role === USER_ROLES.CHAIRMAN || this.hasPermission('MANAGE_SETTINGS')) {
+      return true;
+    }
+    if (authoritative.departmentId === departmentId) return true;
+    if (Array.isArray(authoritative.grantedDatabases) && authoritative.grantedDatabases.includes(departmentId)) {
+      return true;
+    }
+    return false;
   }
 
-  /**
-   * Check access to a document
-   */
   canAccessDocument(doc) {
     if (!this.currentUser || !doc) return false;
-    if (this.isLegalManager() || this.isChairman()) return true;
-    if (doc.departmentId === 'LEGAL_ONLY' || doc.isPrivilegedOnly) return false;
+    const authoritative = this.getAuthoritativeUser(this.currentUser) || this.currentUser;
+    const isLegal = authoritative.role === USER_ROLES.LEGAL_MANAGER || authoritative.role === 'LEGAL_ADMIN';
+
+    // Strictly protect privileged and legal-only documents
+    if (doc.departmentId === 'LEGAL_ONLY' || doc.isPrivilegedOnly || doc.confidentialityLevel === 'LEGAL_PRIVILEGED') {
+      return isLegal;
+    }
+
+    // Chairman has company-wide view-only access to all general documents
+    if (authoritative.role === USER_ROLES.CHAIRMAN) return true;
+    if (isLegal) return true;
+
+    // Public or company-wide shared
     if (doc.departmentId === 'ALL') return true;
-    if (doc.sharedWithDeptIds && doc.sharedWithDeptIds.includes(this.currentUser.departmentId)) return true;
-    return this.currentUser.departmentId === doc.departmentId;
+    if (Array.isArray(doc.sharedWithDeptIds) && doc.sharedWithDeptIds.includes(authoritative.departmentId)) return true;
+
+    // Department home access
+    if (authoritative.departmentId === doc.departmentId) return true;
+
+    // Additional approved database access
+    if (Array.isArray(authoritative.grantedDatabases)) {
+      if (authoritative.grantedDatabases.includes(doc.departmentId)) return true;
+      if (Array.isArray(doc.sharedWithDeptIds) && doc.sharedWithDeptIds.some(d => authoritative.grantedDatabases.includes(d))) return true;
+    }
+
+    return false;
   }
 
-  /**
-   * Check access to a request
-   */
   canAccessRequest(req) {
     if (!this.currentUser || !req) return false;
-    if (this.isLegalManager() || this.isChairman()) return true;
-    return this.currentUser.departmentId === req.departmentId || this.currentUser.id === req.requestorId;
+    const authoritative = this.getAuthoritativeUser(this.currentUser) || this.currentUser;
+
+    if (authoritative.role === USER_ROLES.LEGAL_MANAGER || authoritative.role === 'LEGAL_ADMIN' || authoritative.role === USER_ROLES.CHAIRMAN || this.hasPermission(PERMISSIONS.ASSIGN_REQUESTS)) {
+      return true;
+    }
+    if (authoritative.id === req.requestorId || authoritative.id === req.assignedLegalId) return true;
+    if (authoritative.departmentId === 'dept-legal' && this.hasPermission(PERMISSIONS.VIEW_REQUESTS)) return true;
+    if (authoritative.departmentId === req.departmentId) return true;
+    if (Array.isArray(authoritative.grantedDatabases) && authoritative.grantedDatabases.includes(req.departmentId)) return true;
+    return false;
   }
 }
 

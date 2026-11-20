@@ -5,24 +5,33 @@
 
 import { authService } from '../services/authService.js';
 import { requestService } from '../services/requestService.js';
-import { DEPARTMENTS, REQUEST_STATUSES } from '../constants.js';
+import { DEPARTMENTS, REQUEST_STATUSES, PERMISSIONS } from '../constants.js';
 
 export function renderLegalRequestsPage({ myRequestsOnly = false } = {}) {
   const user = authService.getCurrentUser();
+  if (!user) return '';
+
+  const canAssign = authService.hasPermission(PERMISSIONS.ASSIGN_REQUESTS);
+  const canCreate = authService.hasPermission(PERMISSIONS.CREATE_REQUESTS);
   const isLegal = authService.isLegalManager();
+  const canViewAll = canAssign || authService.isChairman();
   const deptName = user.departmentName || 'Department';
 
   let requests = requestService.getRequests({
-    departmentId: isLegal ? null : user.departmentId,
+    departmentId: canViewAll ? null : user.departmentId,
     myRequestsOnly: myRequestsOnly
   });
 
-  const pageTitle = isLegal
+  const pageTitle = canAssign
     ? '⚖️ Legal Requests Queue'
+    : authService.isChairman()
+    ? '📋 All Legal Requests'
     : `📋 My ${deptName} Requests`;
 
-  const pageSubtitle = isLegal
+  const pageSubtitle = canAssign
     ? 'All company legal review, vetting, and contract drafting requests.'
+    : authService.isChairman()
+    ? 'Executive oversight of active corporate legal requests.'
     : `Track and manage legal requests submitted by ${deptName}.`;
 
   return `
@@ -38,11 +47,17 @@ export function renderLegalRequestsPage({ myRequestsOnly = false } = {}) {
             ${pageSubtitle}
           </p>
         </div>
-        <div>
-          <a href="#/create-request" class="btn btn-primary btn-sm" style="font-size: 12.5px; padding: 7px 14px; font-weight: 600;">
-            + Create New Request
-          </a>
-        </div>
+        ${
+          canCreate
+            ? `
+          <div>
+            <a href="#/create-request" class="btn btn-primary btn-sm" style="font-size: 12.5px; padding: 7px 14px; font-weight: 600;">
+              + Create New Request
+            </a>
+          </div>
+        `
+            : ''
+        }
       </div>
 
       <!-- Search & Filters Bar -->
@@ -76,7 +91,7 @@ export function renderLegalRequestsPage({ myRequestsOnly = false } = {}) {
         </div>
 
         ${
-          isLegal
+          canViewAll
             ? `
           <div>
             <select id="filter-dept" class="form-select" style="min-width: 160px; height: 36px; font-size: 12.5px; padding: 6px 10px;">

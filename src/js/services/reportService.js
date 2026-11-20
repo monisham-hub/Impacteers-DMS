@@ -5,23 +5,27 @@
 
 import { db } from '../db.js';
 import { authService } from './authService.js';
-import { DEPARTMENTS } from '../constants.js';
+import { DEPARTMENTS, USER_ROLES, PERMISSIONS } from '../constants.js';
 
 class ReportService {
   /**
    * Compute comprehensive dashboard & report KPIs
    */
   getMetrics() {
+    if (!authService.hasPermission(PERMISSIONS.VIEW_REPORTS)) {
+      throw new Error('Unauthorized: You do not have permission to view reports.');
+    }
+
     const user = authService.getCurrentUser();
     let requests = [...(db.data.requests || [])].filter(r => !r.isArchived);
     let contracts = [...(db.data.contracts || [])].filter(c => !c.isArchived);
     let documents = [...(db.data.documents || [])].filter(d => !d.isArchived);
 
     // Scoping if business user
-    if (!authService.isLegalTeam()) {
-      requests = requests.filter(r => r.departmentId === user.departmentId);
-      contracts = contracts.filter(c => c.departmentId === user.departmentId);
-      documents = documents.filter(d => d.departmentId === user.departmentId && d.confidentialityLevel !== 'LEGAL_PRIVILEGED');
+    if (!authService.isLegalTeam() && !authService.isChairman()) {
+      requests = requests.filter(r => r.departmentId === user?.departmentId);
+      contracts = contracts.filter(c => c.departmentId === user?.departmentId);
+      documents = documents.filter(d => d.departmentId === user?.departmentId && d.confidentialityLevel !== 'LEGAL_PRIVILEGED');
     }
 
     const now = new Date('2026-08-27T00:00:00.000Z');
@@ -78,7 +82,7 @@ class ReportService {
 
     // Legal Counsel Workload Distribution
     const legalWorkload = db.data.users
-      .filter(u => u.role === 'LEGAL_ADMIN' || u.role === 'LEGAL_MEMBER')
+      .filter(u => u.role === USER_ROLES.LEGAL_MANAGER || u.role === 'LEGAL_ADMIN')
       .map(counsel => {
         const assigned = requests.filter(r => r.assignedLegalId === counsel.id && !['COMPLETED', 'REJECTED'].includes(r.status));
         return {
@@ -114,25 +118,38 @@ class ReportService {
    * Export report data to CSV
    */
   exportToCsv(type = 'requests') {
+    if (!authService.hasPermission(PERMISSIONS.EXPORT_REPORTS)) {
+      throw new Error('Unauthorized: You do not have permission to export reports.');
+    }
+
+    const user = authService.getCurrentUser();
+    let requests = [...(db.data.requests || [])].filter(r => !r.isArchived);
+    let contracts = [...(db.data.contracts || [])].filter(c => !c.isArchived);
+
+    if (!authService.isLegalTeam() && !authService.isChairman()) {
+      requests = requests.filter(r => r.departmentId === user?.departmentId);
+      contracts = contracts.filter(c => c.departmentId === user?.departmentId);
+    }
+
     let rows = [];
     let headers = [];
 
     if (type === 'requests') {
       headers = ['Request ID', 'Title', 'Type', 'Department', 'Requestor', 'Priority', 'Status', 'Due Date', 'Value'];
-      rows = db.data.requests.map(r => [
+      rows = requests.map(r => [
         r.requestId,
-        `"${r.title.replace(/"/g, '""')}"`,
-        r.requestType,
-        r.departmentName,
-        r.requestorName,
-        r.priority,
-        r.status,
-        r.currentDueDate,
-        r.contractValue
+        `"${(r.title || '').replace(/"/g, '""')}"`,
+        r.requestType || '',
+        r.departmentName || '',
+        r.requestorName || '',
+        r.priority || '',
+        r.status || '',
+        r.currentDueDate || '',
+        r.contractValue || 0
       ]);
     } else if (type === 'contracts') {
       headers = ['Contract ID', 'Name', 'Type', 'Department', 'Counterparty', 'Status', 'Effective Date', 'Expiry Date', 'Value'];
-      rows = (db.data.contracts || []).map(c => [
+      rows = contracts.map(c => [
         c.contractId,
         `"${(c.name || '').replace(/"/g, '""')}"`,
         c.contractType || '',

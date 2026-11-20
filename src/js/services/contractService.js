@@ -7,6 +7,7 @@ import { db } from '../db.js';
 import { authService } from './authService.js';
 import { auditService } from './auditService.js';
 import { notificationService } from './notificationService.js';
+import { PERMISSIONS } from '../constants.js';
 
 class ContractService {
   /**
@@ -38,8 +39,8 @@ class ContractService {
     });
 
     // RBAC FILTERING
-    if (!authService.isLegalTeam()) {
-      contracts = contracts.filter(c => c.departmentId === user.departmentId);
+    if (!authService.isLegalTeam() && !authService.isChairman()) {
+      contracts = contracts.filter(c => c.departmentId === user?.departmentId);
     }
 
     if (status) {
@@ -76,7 +77,7 @@ class ContractService {
     );
     if (!contract) return null;
 
-    if (!authService.isLegalTeam() && contract.departmentId !== authService.getCurrentUser().departmentId) {
+    if (!authService.isLegalTeam() && !authService.isChairman() && contract.departmentId !== authService.getCurrentUser()?.departmentId) {
       throw new Error(`Access Denied: You do not have permission to view contract ${contract.contractId}.`);
     }
 
@@ -106,6 +107,10 @@ class ContractService {
     executedDocumentId = null,
     notes = ''
   }) {
+    if (!authService.hasPermission(PERMISSIONS.CREATE_CONTRACTS)) {
+      throw new Error('Unauthorized: You do not have permission to create contracts.');
+    }
+
     const user = authService.getCurrentUser();
     const dept = db.data.departments.find(d => d.id === departmentId);
     if (!dept) throw new Error('Invalid department.');
@@ -197,8 +202,8 @@ class ContractService {
     const contract = this.getContractById(contractId);
     if (!contract) throw new Error('Contract not found.');
 
-    if (!authService.isLegalAdmin()) {
-      throw new Error('Unauthorized: Only Legal Administrators can change contract statuses.');
+    if (!authService.hasPermission(PERMISSIONS.EDIT_CONTRACTS)) {
+      throw new Error('Unauthorized: Only users with contract editing permissions can change contract statuses.');
     }
 
     const previousStatus = contract.status;

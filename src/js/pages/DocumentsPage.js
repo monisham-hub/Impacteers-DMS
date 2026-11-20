@@ -6,14 +6,28 @@
 
 import { authService } from '../services/authService.js';
 import { documentService } from '../services/documentService.js';
-import { DEPARTMENTS } from '../constants.js';
+import { DEPARTMENTS, PERMISSIONS } from '../constants.js';
 import { Modal } from '../components/Modal.js';
 import { Toast } from '../components/Toast.js';
 
 export function renderDocumentsPage() {
   const user = authService.getCurrentUser();
-  const isLegal = authService.isLegalManager();
-  const isChairman = authService.isChairman();
+  if (!user) return '';
+
+  const canManageVault = authService.hasPermission(PERMISSIONS.APPROVE_DOCUMENTS) || authService.hasPermission(PERMISSIONS.DELETE_DOCUMENTS);
+  if (!canManageVault) {
+    return `
+      <div class="content-container">
+        <div style="padding: 48px; text-align: center; background: #FFF1F2; border: 1px solid #FECDD3; border-radius: 12px;">
+          <h2 style="color: #BE123C; font-size: 18px;">Access Denied</h2>
+          <p style="color: #9F1239; margin-top: 6px;">You do not have permission to access the Central Legal Documents Vault.</p>
+        </div>
+      </div>
+    `;
+  }
+
+  const canUpload = authService.hasPermission(PERMISSIONS.UPLOAD_DOCUMENTS);
+  const canDelete = authService.hasPermission(PERMISSIONS.DELETE_DOCUMENTS);
   const docs = documentService.getDocuments();
 
   return `
@@ -31,11 +45,17 @@ export function renderDocumentsPage() {
         </div>
         <div style="display: flex; gap: 8px; align-items: center;">
           ${
-            isLegal
+            canDelete
               ? `
             <button class="btn btn-secondary btn-sm" id="btn-purge-all-docs" onclick="window.deleteAllVaultDocuments()" style="font-size: 12px; color: #DC2626; border-color: #FECDD3; background: #FFF1F2;">
               🗑️ Clear All Old Documents
             </button>
+          `
+              : ''
+          }
+          ${
+            canUpload
+              ? `
             <button class="btn btn-primary btn-sm" id="btn-vault-add-doc" style="font-size: 12.5px; padding: 7px 14px; font-weight: 600;">
               + Add Document
             </button>
@@ -135,7 +155,7 @@ export function renderDocumentsPage() {
 }
 
 export function renderVaultDocRows(docs) {
-  const isLegal = authService.isLegalManager();
+  const canDelete = authService.hasPermission(PERMISSIONS.DELETE_DOCUMENTS);
 
   if (!docs || docs.length === 0) {
     return `
@@ -159,6 +179,23 @@ export function renderVaultDocRows(docs) {
         scopeBadge = `<span class="badge badge-blue" style="font-size: 11px;">🌐 All Departments</span>`;
       } else if (doc.departmentId === 'LEGAL_ONLY' || doc.isPrivilegedOnly) {
         scopeBadge = `<span class="badge badge-rose" style="font-size: 11px;">🔒 Legal & Chairman</span>`;
+      } else if (Array.isArray(doc.sharedWithDeptIds) && doc.sharedWithDeptIds.length > 1) {
+        const deptNames = doc.sharedWithDeptIds.map(id => {
+          const d = DEPARTMENTS.find(x => x.id === id);
+          return d ? d.name : id;
+        });
+        scopeBadge = `
+          <div style="display: flex; gap: 4px; flex-wrap: wrap; align-items: center;">
+            <span class="badge badge-blue" style="font-size: 10.5px; font-weight: 700; padding: 2px 7px;">
+              🏢 ${deptNames.length} Departments
+            </span>
+            <div style="font-size: 11px; color: #475569; margin-top: 1px;">
+              ${deptNames.slice(0, 3).join(', ')}${deptNames.length > 3 ? ` +${deptNames.length - 3}` : ''}
+            </div>
+          </div>
+        `;
+      } else {
+        scopeBadge = `<span class="badge badge-slate" style="font-size: 11px;">🏢 ${doc.departmentName}</span>`;
       }
 
       return `
@@ -194,7 +231,7 @@ export function renderVaultDocRows(docs) {
               📥 Download
             </button>
             ${
-              isLegal
+              canDelete
                 ? `
               <button 
                 class="btn btn-secondary btn-sm" 

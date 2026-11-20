@@ -6,14 +6,15 @@
 import { db } from '../db.js';
 import { authService } from '../services/authService.js';
 import { legalAssistantService } from '../services/legalAssistantService.js';
+import { PERMISSIONS } from '../constants.js';
 
 export function renderAdminSettingsPage() {
-  if (!authService.isLegalAdmin()) {
+  if (!authService.hasPermission(PERMISSIONS.MANAGE_SETTINGS)) {
     return `
       <div class="content-container">
         <div style="padding: 48px; text-align: center; background: #FFF1F2; border-radius: 12px; border: 1px solid #FECDD3;">
           <h2 style="color: #BE123C;">Access Denied</h2>
-          <p style="color: #9F1239; margin-top: 6px;">Only System Administrators and Legal Administrators have access to this configuration console.</p>
+          <p style="color: #9F1239; margin-top: 6px;">Only users with System Administration permissions have access to this configuration console.</p>
         </div>
       </div>
     `;

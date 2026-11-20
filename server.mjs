@@ -43,15 +43,85 @@ const server = http.createServer((req, res) => {
   const parsedUrl = new URL(req.url, `http://${req.headers.host}`);
   let pathname = decodeURIComponent(parsedUrl.pathname);
 
+  // ==========================================
+  // NATIVE API ROUTE HANDLING (/api/*)
+  // ==========================================
+  if (pathname.startsWith('/api/')) {
+    // 1. Health check
+    if (pathname === '/api/health') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ status: 'ok', timestamp: new Date().toISOString() }));
+      return;
+    }
+
+    // 2. Server Authorization Context Verification Endpoint
+    if (pathname === '/api/auth/context') {
+      const authHeader = req.headers['authorization'] || '';
+      if (!authHeader.startsWith('Bearer ')) {
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          error: 'UNAUTHORIZED',
+          message: 'Missing or malformed Authorization header. Expected: Bearer <token>'
+        }));
+        return;
+      }
+
+      const token = authHeader.replace(/^Bearer\s+/i, '').trim();
+      if (!token) {
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          error: 'INVALID_TOKEN',
+          message: 'Empty Bearer token provided.'
+        }));
+        return;
+      }
+
+      // Check if Firebase Admin SDK service account credentials are configured in server environment
+      const hasFirebaseAdminKey = Boolean(process.env.FIREBASE_SERVICE_ACCOUNT_KEY || process.env.GOOGLE_APPLICATION_CREDENTIALS);
+
+      if (!hasFirebaseAdminKey) {
+        res.writeHead(503, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          error: 'FIREBASE_ADMIN_CREDENTIALS_REQUIRED',
+          message: 'Firebase Admin service account key is required for server-side token decoding. Client direct Firestore rules boundary is active.'
+        }));
+        return;
+      }
+
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({
+        status: 'TOKEN_RECEIVED',
+        tokenLength: token.length
+      }));
+      return;
+    }
+
+    res.writeHead(404, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: 'NOT_FOUND', message: `API endpoint ${pathname} not found.` }));
+    return;
+  }
+
+  // ==========================================
+  // STATIC FILE SERVING WITH SECURITY GUARDS
+  // ==========================================
+
   if (pathname === '/' || pathname === '') {
     pathname = '/index.html';
   }
 
   let filePath = path.normalize(path.join(__dirname, pathname));
 
-  // Prevent path traversal outside __dirname
+  // Security check 1: Prevent path traversal outside __dirname
   if (!filePath.startsWith(__dirname)) {
-    res.writeHead(403);
+    res.writeHead(403, { 'Content-Type': 'text/plain' });
+    res.end('Forbidden');
+    return;
+  }
+
+  // Security check 2: Prevent access to dotfiles (.env, .git, etc.)
+  const filename = path.basename(filePath);
+  if (filename.startsWith('.') && filename !== '.') {
+    res.writeHead(403, { 'Content-Type': 'text/plain' });
     res.end('Forbidden');
     return;
   }

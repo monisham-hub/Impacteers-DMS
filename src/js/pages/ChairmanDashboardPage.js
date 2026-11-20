@@ -9,7 +9,7 @@ import { REQUEST_STATUSES, DEPARTMENTS } from '../constants.js';
 
 export function renderChairmanDashboardPage() {
   const allRequests = requestService.getRequests();
-  const todayStr = '2026-08-27';
+  const todayStr = new Date().toISOString().split('T')[0];
 
   const pending = allRequests.filter(r => r.status !== 'COMPLETED' && r.status !== 'REJECTED');
   const dueToday = allRequests.filter(r => r.currentDueDate === todayStr && r.status !== 'COMPLETED' && r.status !== 'REJECTED');

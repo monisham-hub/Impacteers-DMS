@@ -147,7 +147,7 @@ export function renderLoginPage() {
               <label class="form-label" style="font-size: 12.5px; font-weight: 700; color: #334155; text-transform: uppercase; letter-spacing: 0.04em; margin: 0;">
                 Password
               </label>
-              <a href="javascript:void(0)" onclick="alert('Please contact your Legal Admin to reset access credentials.')" style="font-size: 12px; color: #2563EB; text-decoration: none; font-weight: 600;">
+              <a href="javascript:void(0)" onclick="alert('Default demo password is: test@123\n\nIf you need a reset, please contact your Legal Admin.')" style="font-size: 12px; color: #2563EB; text-decoration: none; font-weight: 600;">
                 Forgot Password?
               </a>
             </div>
@@ -156,12 +156,20 @@ export function renderLoginPage() {
                 type="password" 
                 id="login-password" 
                 class="form-input" 
-                placeholder="Enter your password" 
-                style="padding: 11px 14px 11px 36px; font-size: 13.5px; border-radius: 10px; border: 1.5px solid #CBD5E1;" 
+                placeholder="Enter password (default: test@123)" 
+                style="padding: 11px 40px 11px 36px; font-size: 13.5px; border-radius: 10px; border: 1.5px solid #CBD5E1;" 
                 value="" 
                 required 
               />
               <span style="position: absolute; left: 12px; top: 50%; transform: translateY(-50%); font-size: 14px; color: #94A3B8;">🔒</span>
+              <button 
+                type="button" 
+                id="toggle-password-visibility-btn" 
+                style="position: absolute; right: 10px; top: 50%; transform: translateY(-50%); background: none; border: none; cursor: pointer; font-size: 15px; color: #64748B; padding: 4px;"
+                title="Show / Hide password"
+              >
+                👁️
+              </button>
             </div>
           </div>
 
@@ -179,10 +187,63 @@ export function renderLoginPage() {
               box-shadow: 0 4px 14px rgba(37, 99, 235, 0.35);
               border: none;
               cursor: pointer;
+              transition: all 0.15s ease;
             "
           >
             Sign In to Workspace
           </button>
+
+          <!-- 1-Click Demo Quick Login Section -->
+          <div style="margin-top: 22px; padding-top: 16px; border-top: 1px dashed #CBD5E1;">
+            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px;">
+              <span style="font-size: 11px; font-weight: 800; color: #475569; text-transform: uppercase; letter-spacing: 0.05em;">
+                ⚡ 1-Click Quick Demo Sign In
+              </span>
+              <span class="badge badge-blue" style="font-size: 10px; padding: 1px 6px;">test@123</span>
+            </div>
+            
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+              <button type="button" class="demo-quick-login-btn" data-email="monisha.m@impacteers.com" data-password="test@123" style="
+                display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px; border: 1.5px solid #E2E8F0; background: #F8FAFC; cursor: pointer; text-align: left; transition: all 0.15s ease;
+              ">
+                <span style="font-size: 18px;">⚖️</span>
+                <div style="overflow: hidden;">
+                  <div style="font-weight: 700; font-size: 12px; color: #0F172A; line-height: 1.2;">Monisha</div>
+                  <div style="font-size: 10.5px; color: #2563EB; font-weight: 600;">Legal Manager</div>
+                </div>
+              </button>
+
+              <button type="button" class="demo-quick-login-btn" data-email="chairman@impacteers.club" data-password="test@123" style="
+                display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px; border: 1.5px solid #E2E8F0; background: #F8FAFC; cursor: pointer; text-align: left; transition: all 0.15s ease;
+              ">
+                <span style="font-size: 18px;">🏛️</span>
+                <div style="overflow: hidden;">
+                  <div style="font-weight: 700; font-size: 12px; color: #0F172A; line-height: 1.2;">Chairman</div>
+                  <div style="font-size: 10.5px; color: #7C3AED; font-weight: 600;">Executive View</div>
+                </div>
+              </button>
+
+              <button type="button" class="demo-quick-login-btn" data-email="edwin@impacteers.club" data-password="test@123" style="
+                display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px; border: 1.5px solid #E2E8F0; background: #F8FAFC; cursor: pointer; text-align: left; transition: all 0.15s ease;
+              ">
+                <span style="font-size: 18px;">🤝</span>
+                <div style="overflow: hidden;">
+                  <div style="font-weight: 700; font-size: 12px; color: #0F172A; line-height: 1.2;">Edwin</div>
+                  <div style="font-size: 10.5px; color: #059669; font-weight: 600;">HR User</div>
+                </div>
+              </button>
+
+              <button type="button" class="demo-quick-login-btn" data-email="vikram.singh@impacteers.club" data-password="test@123" style="
+                display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px; border: 1.5px solid #E2E8F0; background: #F8FAFC; cursor: pointer; text-align: left; transition: all 0.15s ease;
+              ">
+                <span style="font-size: 18px;">⚙️</span>
+                <div style="overflow: hidden;">
+                  <div style="font-weight: 700; font-size: 12px; color: #0F172A; line-height: 1.2;">Vikram</div>
+                  <div style="font-size: 10.5px; color: #D97706; font-weight: 600;">Engineering</div>
+                </div>
+              </button>
+            </div>
+          </div>
 
           <div style="text-align: center; margin-top: 18px; font-size: 13px; color: #64748B;">
             Need new user access? 
@@ -235,7 +296,7 @@ export function renderLoginPage() {
           <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px;">
             <div class="form-group" style="margin: 0;">
               <label class="form-label" style="font-size: 12px; font-weight: 700; color: #334155; text-transform: uppercase; letter-spacing: 0.04em;">
-                Department <span style="color: #EF4444;">*</span>
+                Current Department / Organisation <span style="color: #EF4444;">*</span>
               </label>
               <select 
                 id="signup-department" 
@@ -255,10 +316,37 @@ export function renderLoginPage() {
                 type="text" 
                 id="signup-designation" 
                 class="form-input" 
-                placeholder="e.g. HR Manager" 
+                placeholder="e.g. Legal Executive" 
                 style="padding: 9px 10px; font-size: 12.5px; border-radius: 8px; border: 1.5px solid #CBD5E1;" 
                 required 
               />
+            </div>
+          </div>
+
+          <div class="form-group" style="margin-bottom: 12px;">
+            <label class="form-label" style="font-size: 12px; font-weight: 700; color: #334155; text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 4px;">
+              Departments / Databases Access Required <span style="color: #EF4444;">*</span>
+            </label>
+            <div style="
+              background: #F8FAFC; 
+              border: 1.5px solid #CBD5E1; 
+              border-radius: 8px; 
+              padding: 8px 10px; 
+              display: grid; 
+              grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); 
+              gap: 6px 10px;
+              max-height: 120px;
+              overflow-y: auto;
+            ">
+              ${DEPARTMENTS.map(d => `
+                <label style="display: flex; align-items: center; gap: 6px; font-size: 12px; color: #334155; cursor: pointer; user-select: none;">
+                  <input type="checkbox" name="signup-requested-dept" value="${d.id}" class="signup-dept-checkbox" />
+                  <span>${d.name}</span>
+                </label>
+              `).join('')}
+            </div>
+            <div style="font-size: 11px; color: #64748B; margin-top: 4px;">
+              Select one or multiple department databases you need access to.
             </div>
           </div>
 
@@ -324,7 +412,7 @@ export function renderLoginPage() {
               cursor: pointer;
             "
           >
-            Submit Login Access Request
+            Submit Access Request
           </button>
 
           <div style="text-align: center; margin-top: 14px; font-size: 12.5px; color: #64748B;">

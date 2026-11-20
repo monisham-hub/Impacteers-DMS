@@ -13,18 +13,59 @@ export function renderBusinessDashboardPage() {
   const deptName = user.departmentName || 'Department';
   const requests = requestService.getRequests({ departmentId: user.departmentId });
   const pendingRequests = requests.filter(r => r.status !== 'COMPLETED' && r.status !== 'REJECTED');
-  const deptDocs = db.data.documents.filter(d => d.departmentId === user.departmentId);
+  const deptDocs = db.data.documents.filter(d => d.departmentId === user.departmentId || (Array.isArray(d.sharedWithDeptIds) && d.sharedWithDeptIds.includes(user.departmentId)));
+  const hour = new Date().getHours();
+  const greeting = hour < 12 ? 'Good Morning' : hour < 17 ? 'Good Afternoon' : 'Good Evening';
 
   return `
     <div class="content-container" style="max-width: 1200px;">
-      <!-- Welcome Header -->
-      <div style="margin-bottom: 28px;">
-        <h1 style="font-size: 26px; font-weight: 700; color: #0F172A; letter-spacing: -0.02em;">
-          Hello, ${user.name} 👋
-        </h1>
-        <p style="font-size: 14px; color: #64748B; margin-top: 2px;">
-          ${deptName} Team Portal • Impacteers In-House Document Management System
-        </p>
+      <!-- Welcome Header Banner -->
+      <div style="
+        background: linear-gradient(135deg, #0F172A 0%, #1E293B 100%);
+        border-radius: 14px;
+        padding: 22px 26px;
+        color: #FFFFFF;
+        margin-bottom: 24px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        box-shadow: 0 4px 15px rgba(15, 23, 42, 0.08);
+        flex-wrap: wrap;
+      ">
+        <div style="display: flex; align-items: center; gap: 16px;">
+          <div style="
+            width: 48px;
+            height: 48px;
+            border-radius: 12px;
+            background: rgba(37, 99, 235, 0.25);
+            border: 1px solid rgba(59, 130, 246, 0.4);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 24px;
+          ">
+            🏢
+          </div>
+          <div>
+            <h1 style="font-size: 22px; font-weight: 800; color: #F8FAFC; letter-spacing: -0.02em; margin: 0;">
+              ${greeting}, ${user.name}
+            </h1>
+            <p style="font-size: 13px; color: #94A3B8; margin-top: 3px;">
+              ${deptName} Team Portal • Submit review requests, track turnaround, and access approved records.
+            </p>
+          </div>
+        </div>
+
+        <div style="display: flex; gap: 10px; align-items: center;">
+          <a 
+            href="#/create-request" 
+            class="btn btn-primary btn-sm"
+            style="font-size: 12.5px; padding: 8px 14px; font-weight: 700; background: linear-gradient(135deg, #2563EB, #1D4ED8); box-shadow: 0 4px 12px rgba(37, 99, 235, 0.35); text-decoration: none;"
+          >
+            ➕ Create New Legal Request
+          </a>
+        </div>
       </div>
 
       <!-- 3 Primary Large Action Cards -->
@@ -113,13 +154,12 @@ export function renderBusinessDashboardPage() {
               </tr>
             </thead>
             <tbody>
-              ${
-                requests.length === 0
-                  ? `<tr><td colspan="6" style="text-align: center; padding: 36px; color: #94A3B8;">No requests submitted yet. Click "Create Request" above to get started.</td></tr>`
-                  : requests.slice(0, 5)
-                      .map(r => {
-                        const statusObj = REQUEST_STATUSES[r.status] || { label: r.status, badgeClass: 'badge-blue' };
-                        return `
+              ${requests.length === 0
+      ? `<tr><td colspan="6" style="text-align: center; padding: 36px; color: #94A3B8;">No requests submitted yet. Click "Create Request" above to get started.</td></tr>`
+      : requests.slice(0, 5)
+        .map(r => {
+          const statusObj = REQUEST_STATUSES[r.status] || { label: r.status, badgeClass: 'badge-blue' };
+          return `
                         <tr>
                           <td>
                             <a href="#/requests/${r.id}" style="font-family: var(--font-mono); font-weight: 700; color: #2563EB; text-decoration: none;">
@@ -139,9 +179,9 @@ export function renderBusinessDashboardPage() {
                           </td>
                         </tr>
                       `;
-                      })
-                      .join('')
-              }
+        })
+        .join('')
+    }
             </tbody>
           </table>
         </div>

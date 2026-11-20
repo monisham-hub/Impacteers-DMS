@@ -10,12 +10,15 @@ import { Modal } from '../components/Modal.js';
 import { Toast } from '../components/Toast.js';
 
 export function renderLegalAdminPage() {
-  if (!authService.isLegalAdmin()) {
+  const canManageUsers = authService.hasPermission(PERMISSIONS.MANAGE_USERS);
+  const canManageRoles = authService.hasPermission(PERMISSIONS.MANAGE_ROLES);
+
+  if (!canManageUsers && !canManageRoles) {
     return `
       <div class="content-container">
         <div style="padding: 48px; text-align: center; background: #FFF1F2; border-radius: 12px; border: 1px solid #FECDD3;">
           <h2 style="color: #BE123C;">Access Denied</h2>
-          <p style="color: #9F1239; margin-top: 6px;">Only System Administrators and Legal Administrators have access to this configuration console.</p>
+          <p style="color: #9F1239; margin-top: 6px;">Only users with User & Role Management permissions have access to this configuration console.</p>
         </div>
       </div>
     `;
@@ -36,9 +39,15 @@ export function renderLegalAdminPage() {
           </div>
         </div>
         <div>
-          <button class="btn btn-primary" id="btn-add-new-user" onclick="window.adminOpenAddUser()">
-            <span>➕ Add New User</span>
-          </button>
+          ${
+            canManageUsers
+              ? `
+            <button class="btn btn-primary" id="btn-add-new-user" onclick="window.adminOpenAddUser()">
+              <span>➕ Add New User</span>
+            </button>
+          `
+              : ''
+          }
         </div>
       </div>
 
@@ -70,6 +79,9 @@ export function renderLegalAdminPage() {
 }
 
 export function renderUsersTableRows(users) {
+  const canManageUsers = authService.hasPermission(PERMISSIONS.MANAGE_USERS);
+  const canManageRoles = authService.hasPermission(PERMISSIONS.MANAGE_ROLES);
+
   if (!users || users.length === 0) {
     return `<tr><td colspan="4" style="text-align: center; padding: 24px; color: #64748B;">No users found.</td></tr>`;
   }
@@ -99,10 +111,10 @@ export function renderUsersTableRows(users) {
           <span class="badge ${isActive ? 'badge-green' : 'badge-rose'}">${isActive ? 'Active' : 'Inactive'}</span>
         </td>
         <td style="padding: 12px 16px; text-align: right;">
-          <button class="btn btn-secondary btn-sm" onclick="window.adminEditUser('${u.id}')">Edit Access</button>
-          <button class="btn ${isActive ? 'btn-danger' : 'btn-primary'} btn-sm" style="margin-left: 4px;" onclick="window.adminToggleUserStatus('${u.id}')">${isActive ? 'Deactivate' : 'Activate'}</button>
-          <button class="btn btn-secondary btn-sm" style="margin-left: 4px;" onclick="window.adminResetCredential('${u.id}')">Reset</button>
-          ${u.id !== authService.getCurrentUser()?.id ? `<button class="btn btn-danger btn-sm" style="margin-left: 4px; background: #dc2626; border-color: #dc2626;" onclick="window.adminDeleteUser('${u.id}')" title="Permanently delete user">Delete</button>` : ''}
+          ${canManageRoles ? `<button class="btn btn-secondary btn-sm" onclick="window.adminEditUser('${u.id}')">Edit Access</button>` : ''}
+          ${canManageUsers ? `<button class="btn ${isActive ? 'btn-danger' : 'btn-primary'} btn-sm" style="margin-left: 4px;" onclick="window.adminToggleUserStatus('${u.id}')">${isActive ? 'Deactivate' : 'Activate'}</button>` : ''}
+          ${canManageUsers ? `<button class="btn btn-secondary btn-sm" style="margin-left: 4px;" onclick="window.adminResetCredential('${u.id}')">Reset</button>` : ''}
+          ${canManageUsers && u.id !== authService.getCurrentUser()?.id ? `<button class="btn btn-danger btn-sm" style="margin-left: 4px; background: #dc2626; border-color: #dc2626;" onclick="window.adminDeleteUser('${u.id}')" title="Permanently delete user">Delete</button>` : ''}
         </td>
       </tr>
     `;
@@ -132,7 +144,6 @@ export function renderUserFormModal(user = null) {
           <select id="admin-user-role" class="form-select">
             <option value="${USER_ROLES.BUSINESS_USER}" ${user?.role === USER_ROLES.BUSINESS_USER ? 'selected' : ''}>Business User</option>
             <option value="${USER_ROLES.LEGAL_MANAGER}" ${user?.role === USER_ROLES.LEGAL_MANAGER ? 'selected' : ''}>Legal Manager</option>
-            <option value="${USER_ROLES.LEGAL_ADMIN}" ${user?.role === USER_ROLES.LEGAL_ADMIN ? 'selected' : ''}>Legal Admin</option>
             <option value="${USER_ROLES.CHAIRMAN}" ${user?.role === USER_ROLES.CHAIRMAN ? 'selected' : ''}>Chairman (View Only)</option>
           </select>
         </div>

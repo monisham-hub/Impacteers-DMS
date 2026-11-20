@@ -4,15 +4,40 @@
  */
 
 import { authService } from '../services/authService.js';
-import { REQUEST_TYPES, REQUEST_PRIORITIES } from '../constants.js';
+import { REQUEST_TYPES, REQUEST_PRIORITIES, PERMISSIONS } from '../constants.js';
+import { draftService } from '../services/draftService.js';
 
-export function renderCreateRequestPage() {
+export function renderCreateRequestPage(fromDraftId = null) {
   const user = authService.getCurrentUser();
+  if (!user || !authService.hasPermission(PERMISSIONS.CREATE_REQUESTS)) {
+    return `
+      <div class="content-container" style="max-width: 800px; text-align: center; padding: 48px;">
+        <h2 style="color: #EF4444; margin-bottom: 12px;">Access Denied</h2>
+        <p style="color: #64748B;">You do not have permission to create legal requests.</p>
+        <a href="#/dashboard" class="btn btn-secondary" style="margin-top: 16px; display: inline-block;">Return to Dashboard</a>
+      </div>
+    `;
+  }
   const deptName = user.departmentName || 'Department';
+
+  // Check if initiated from a standard legal draft template
+  let draft = null;
+  const hash = typeof window !== 'undefined' ? window.location.hash : '';
+  const draftIdParam = fromDraftId || (hash.includes('fromDraft=') ? new URLSearchParams(hash.split('?')[1]).get('fromDraft') : null);
+  if (draftIdParam) {
+    try {
+      draft = draftService.getDraftById(draftIdParam);
+    } catch (e) {}
+  }
 
   const nextWeek = new Date();
   nextWeek.setDate(nextWeek.getDate() + 3);
   const defaultDate = nextWeek.toISOString().split('T')[0];
+
+  const defaultTitle = draft ? `${draft.title} - Customized` : '';
+  const defaultDesc = draft
+    ? `Prepared using standard legal draft template: ${draft.title} (${draft.version}).\nCommercial terms, deliverables, and party specifics have been customized and are submitted for Legal Counsel review and approval.`
+    : '';
 
   return `
     <div class="content-container" style="max-width: 800px;">
@@ -26,6 +51,20 @@ export function renderCreateRequestPage() {
         </p>
       </div>
 
+      <!-- Template Origin Banner (if submitted from Drafts) -->
+      ${draft ? `
+        <div style="background: #EFF6FF; border: 1px solid #BFDBFE; border-left: 4px solid #2563EB; border-radius: 8px; padding: 14px 18px; margin-bottom: 20px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+          <div style="display: flex; align-items: center; gap: 10px;">
+            <span style="font-size: 24px;">📝</span>
+            <div>
+              <div style="font-size: 13.5px; font-weight: 700; color: #1E40AF;">Prepared from Legal Draft Template: ${draft.title} (${draft.version})</div>
+              <div style="font-size: 12px; color: #1E3A8A; margin-top: 2px;">Standard template reference attached. Please attach your completed/modified document below and submit for legal review.</div>
+            </div>
+          </div>
+          <span class="badge badge-blue">${draft.category}</span>
+        </div>
+      ` : ''}
+
       <!-- Creation Form Card -->
       <div class="enterprise-card" style="padding: 28px; border-radius: 12px; box-shadow: 0 1px 3px rgba(0,0,0,0.04);">
         <form id="simple-create-request-form">
@@ -36,7 +75,7 @@ export function renderCreateRequestPage() {
               1. What do you need from Legal? <span class="required">*</span>
             </label>
             <select id="req-type-select" class="form-select" style="font-size: 14px; padding: 10px 14px;" required>
-              ${REQUEST_TYPES.map(t => `<option value="${t}">${t}</option>`).join('')}
+              ${REQUEST_TYPES.map(t => `<option value="${t}" ${draft && t.toLowerCase().includes('review') ? 'selected' : ''}>${t}</option>`).join('')}
             </select>
           </div>
 
@@ -45,7 +84,7 @@ export function renderCreateRequestPage() {
             <label class="form-label" style="font-size: 13.5px; font-weight: 600; color: #0F172A;">
               2. Request Title <span class="required">*</span>
             </label>
-            <input type="text" id="req-title-input" class="form-input" placeholder="e.g. Review ${deptName} Vendor Agreement" style="font-size: 14px; padding: 10px 14px;" required />
+            <input type="text" id="req-title-input" class="form-input" placeholder="e.g. Review ${deptName} Vendor Agreement" value="${defaultTitle}" style="font-size: 14px; padding: 10px 14px;" required />
           </div>
 
           <!-- 3. Urgency & Priority Level -->
@@ -104,7 +143,7 @@ export function renderCreateRequestPage() {
             <label class="form-label" style="font-size: 13.5px; font-weight: 600; color: #0F172A;">
               5. Description & Specific Instructions <span class="required">*</span>
             </label>
-            <textarea id="req-desc-input" class="form-textarea" placeholder="Describe the business background, key focus areas, non-standard terms, or specific clauses needing legal review..." style="font-size: 13.5px; min-height: 100px;" required></textarea>
+            <textarea id="req-desc-input" class="form-textarea" placeholder="Describe the business background, key focus areas, non-standard terms, or specific clauses needing legal review..." style="font-size: 13.5px; min-height: 100px;" required>${defaultDesc}</textarea>
           </div>
 
           <!-- 6. Upload Document (Optional) -->

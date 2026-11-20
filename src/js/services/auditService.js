@@ -5,6 +5,7 @@
 
 import { db } from '../db.js';
 import { authService } from './authService.js';
+import { PERMISSIONS } from '../constants.js';
 
 class AuditService {
   /**
@@ -25,12 +26,12 @@ class AuditService {
     const user = authService.getCurrentUser();
     const entry = {
       id: `aud-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-      actorId: actorId || (user ? user.id : 'applicant'),
-      actorName: actorName || (user ? user.name : 'Prospective User'),
-      actorRole: actorRole || (user ? user.role : 'APPLICANT'),
+      actorId: user ? user.id : (actorId || 'applicant'),
+      actorName: user ? user.name : (actorName || 'Prospective User'),
+      actorRole: user ? (user.roleLabel || user.role) : (actorRole || 'APPLICANT'),
       action,
-      objectType,
-      objectId: String(objectId),
+      objectType: objectType || 'SYSTEM',
+      objectId: String(objectId || arguments[0]?.target || ''),
       previousValue,
       newValue,
       ipAddress,
@@ -49,11 +50,11 @@ class AuditService {
   }
 
   /**
-   * Get all audit logs with RBAC check (Super Admin / Legal Admin only)
+   * Get all audit logs with RBAC check (Users with VIEW_AUDIT_LOGS permission)
    */
   getLogs({ action = '', objectType = '', search = '', limit = 100 } = {}) {
-    if (!authService.isLegalAdmin()) {
-      throw new Error('Unauthorized: Audit logs are accessible only to Legal Administrators.');
+    if (!authService.hasPermission(PERMISSIONS.VIEW_AUDIT_LOGS)) {
+      throw new Error('Unauthorized: You do not have permission to view audit logs.');
     }
 
     let logs = [...db.data.auditLogs];
@@ -75,6 +76,20 @@ class AuditService {
     }
 
     return logs.slice(0, limit);
+  }
+
+  /**
+   * Get logs for a specific request / document target
+   */
+  getLogsForTarget(targetId) {
+    if (!targetId || !Array.isArray(db.data.auditLogs)) return [];
+    const t = String(targetId).toLowerCase();
+    return db.data.auditLogs
+      .filter(l => (l.objectId && l.objectId.toLowerCase().includes(t)) || (l.target && l.target.toLowerCase().includes(t)))
+      .map(l => ({
+        ...l,
+        timestamp: l.createdAt || l.timestamp || new Date().toISOString()
+      }));
   }
 }
 

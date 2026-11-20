@@ -1,0 +1,227 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ==========================================
+    // SECURITY CONTEXT & ROLE EVALUATOR HELPERS
+    // ==========================================
+
+    function isAuthenticated() {
+      return request.auth != null && request.auth.uid != null;
+    }
+
+    function userDocExists() {
+      return isAuthenticated() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function getUserData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isApprovedUser() {
+      return isAuthenticated() && 
+             userDocExists() &&
+             getUserData().isActive == true && 
+             getUserData().loginApproved == true && 
+             getUserData().approvalStatus == 'APPROVED';
+    }
+
+    function getUserRole() {
+      return isApprovedUser() ? getUserData().role : '';
+    }
+
+    function isLegalManager() {
+      return isApprovedUser() && (getUserRole() == 'LEGAL_MANAGER' || getUserRole() == 'LEGAL_ADMIN');
+    }
+
+    function isChairman() {
+      return isApprovedUser() && getUserRole() == 'CHAIRMAN';
+    }
+
+    function userHasDepartment(deptId) {
+      return isApprovedUser() && (
+        getUserRole() == 'LEGAL_MANAGER' ||
+        getUserRole() == 'LEGAL_ADMIN' ||
+        getUserRole() == 'CHAIRMAN' ||
+        getUserData().departmentId == deptId ||
+        ('grantedDatabases' in getUserData() && deptId in getUserData().grantedDatabases)
+      );
+    }
+
+    // ==========================================
+    // 1. USERS COLLECTION
+    // ==========================================
+    // - Authenticated users can read their own profile; Legal Managers and Chairman can read all profiles
+    // - Only Legal Manager can update roles, permissions, approval status, and grantedDatabases
+    // - Self-registration allowed ONLY as BUSINESS_USER with PENDING approval and empty permissions
+    match /users/{userId} {
+      allow read: if isAuthenticated() && (
+        request.auth.uid == userId || 
+        (isApprovedUser() && (getUserRole() == 'LEGAL_MANAGER' || getUserRole() == 'LEGAL_ADMIN' || getUserRole() == 'CHAIRMAN'))
+      );
+      
+      // Self-creation during signup: Strictly BUSINESS_USER, PENDING approval, no elevated privileges
+      allow create: if isAuthenticated() && (
+        (request.auth.uid == userId &&
+         request.resource.data.role == 'BUSINESS_USER' &&
+         request.resource.data.approvalStatus == 'PENDING' &&
+         request.resource.data.loginApproved == false &&
+         request.resource.data.permissions.size() == 0 &&
+         (!('grantedDatabases' in request.resource.data) || request.resource.data.grantedDatabases.size() == 0) &&
+         (!('approvedDownloads' in request.resource.data) || request.resource.data.approvedDownloads.size() == 0)
+        ) ||
+        isLegalManager()
+      );
+
+      // Self-profile edits can NEVER alter security-sensitive fields (role, permissions, etc.)
+      allow update: if isLegalManager() || (
+        isApprovedUser() && request.auth.uid == userId &&
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+          'role', 'permissions', 'approvalStatus', 'loginApproved', 'grantedDatabases', 'approvedDownloads', 'isActive'
+        ])
+      );
+
+      allow delete: if isLegalManager() && request.auth.uid != userId;
+    }
+
+    // ==========================================
+    // 2. ACCESS REQUESTS COLLECTION
+    // ==========================================
+    // - Users can read and create their own requests (status strictly PENDING)
+    // - Only Legal Manager can approve, deny, or modify status
+    match /access_requests/{requestId} {
+      allow read: if isAuthenticated() && (
+        resource.data.userId == request.auth.uid ||
+        ('userEmail' in resource.data && resource.data.userEmail == request.auth.token.email) ||
+        (isApprovedUser() && (getUserRole() == 'LEGAL_MANAGER' || getUserRole() == 'LEGAL_ADMIN'))
+      );
+
+      allow create: if isAuthenticated() && 
+                    request.resource.data.status == 'PENDING' &&
+                    (request.resource.data.userId == request.auth.uid || 
+                     ('userEmail' in request.resource.data && request.resource.data.userEmail == request.auth.token.email));
+
+      allow update: if isLegalManager() && !isChairman();
+      allow delete: if isLegalManager();
+    }
+
+    // ==========================================
+    // 3. LEGAL REQUESTS COLLECTION
+    // ==========================================
+    // - Legal team and Chairman can view all requests
+    // - Business users view only requests in their home/granted departments or authored by them
+    // - Chairman is strictly view-only (no writes)
+    match /requests/{requestId} {
+      allow read: if isApprovedUser() && (
+        getUserRole() == 'LEGAL_MANAGER' ||
+        getUserRole() == 'LEGAL_ADMIN' ||
+        getUserRole() == 'CHAIRMAN' ||
+        resource.data.requestorId == request.auth.uid ||
+        userHasDepartment(resource.data.departmentId)
+      );
+
+      allow create: if isApprovedUser() && !isChairman() && (
+        getUserRole() == 'LEGAL_MANAGER' ||
+        getUserRole() == 'LEGAL_ADMIN' ||
+        userHasDepartment(request.resource.data.departmentId)
+      );
+
+      allow update: if isApprovedUser() && !isChairman() && (
+        getUserRole() == 'LEGAL_MANAGER' ||
+        getUserRole() == 'LEGAL_ADMIN' ||
+        (resource.data.requestorId == request.auth.uid && userHasDepartment(resource.data.departmentId))
+      );
+
+      allow delete: if isLegalManager();
+    }
+
+    // ==========================================
+    // 4. DOCUMENTS COLLECTION
+    // ==========================================
+    // - Privileged/Legal-only documents strictly restricted to Legal Manager
+    // - Standard documents accessible based on department isolation; Chairman view-only
+    match /documents/{docId} {
+      allow read: if isApprovedUser() && (
+        (resource.data.confidentialityLevel == 'LEGAL_PRIVILEGED' || 
+         resource.data.departmentId == 'LEGAL_ONLY' || 
+         ('isPrivilegedOnly' in resource.data && resource.data.isPrivilegedOnly == true))
+          ? isLegalManager()
+          : (
+            getUserRole() == 'LEGAL_MANAGER' ||
+            getUserRole() == 'LEGAL_ADMIN' ||
+            getUserRole() == 'CHAIRMAN' ||
+            resource.data.departmentId == 'ALL' ||
+            userHasDepartment(resource.data.departmentId) ||
+            ('sharedWithDeptIds' in resource.data && getUserData().departmentId in resource.data.sharedWithDeptIds)
+          )
+      );
+
+      allow create: if isApprovedUser() && !isChairman() && (
+        isLegalManager() || userHasDepartment(request.resource.data.departmentId)
+      );
+
+      allow update: if isApprovedUser() && !isChairman() && isLegalManager();
+      allow delete: if isLegalManager();
+    }
+
+    // ==========================================
+    // 5. CONTRACTS COLLECTION
+    // ==========================================
+    // - Viewable by Legal Team, Chairman, and authorized department stakeholders
+    // - Mutation restricted to Legal Manager; Chairman strictly view-only
+    match /contracts/{contractId} {
+      allow read: if isApprovedUser() && (
+        getUserRole() == 'LEGAL_MANAGER' ||
+        getUserRole() == 'LEGAL_ADMIN' ||
+        getUserRole() == 'CHAIRMAN' ||
+        userHasDepartment(resource.data.departmentId)
+      );
+
+      allow create, update: if isApprovedUser() && !isChairman() && isLegalManager();
+      allow delete: if isLegalManager();
+    }
+
+    // ==========================================
+    // 6. AUDIT LOGS (TAMPER-PROOF APPEND-ONLY)
+    // ==========================================
+    // - Read access restricted to administrative / executive roles
+    // - Append-only: Updates and deletes are permanently forbidden
+    match /audit_logs/{logId} {
+      allow read: if isApprovedUser() && (
+        getUserRole() == 'LEGAL_ADMIN' ||
+        getUserRole() == 'LEGAL_MANAGER' ||
+        getUserRole() == 'CHAIRMAN'
+      );
+      allow create: if isAuthenticated() && (
+        request.resource.data.actorId == request.auth.uid ||
+        ('actorEmail' in request.resource.data && request.resource.data.actorEmail == request.auth.token.email) ||
+        isApprovedUser()
+      );
+      allow update, delete: if false;
+    }
+
+    // ==========================================
+    // 7. LEGAL DRAFT TEMPLATES REPOSITORY
+    // ==========================================
+    // - Standard legal draft templates managed exclusively by Legal Counsel
+    // - Read-only access for Business Users and Chairman (archived templates hidden from non-legal users)
+    // - Upload, replace, edit, archive, and delete strictly restricted to Legal Manager
+    match /drafts/{draftId} {
+      allow read: if isApprovedUser() && (
+        isLegalManager() ||
+        resource.data.isArchived != true
+      );
+      allow create, update, delete: if isApprovedUser() && !isChairman() && isLegalManager();
+    }
+
+    // ==========================================
+    // 8. DRAFT CATEGORIES
+    // ==========================================
+    // - Readable by all approved users
+    // - Modifiable exclusively by Legal Manager
+    match /draft_categories/{categoryId} {
+      allow read: if isApprovedUser();
+      allow create, update, delete: if isApprovedUser() && !isChairman() && isLegalManager();
+    }
+  }
+}

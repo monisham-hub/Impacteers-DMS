@@ -5,13 +5,17 @@
 
 import { authService } from '../services/authService.js';
 import { contractService } from '../services/contractService.js';
-import { CONTRACT_STATUSES, DEPARTMENTS } from '../constants.js';
+import { CONTRACT_STATUSES, DEPARTMENTS, PERMISSIONS } from '../constants.js';
 import { Modal } from '../components/Modal.js';
 import { Toast } from '../components/Toast.js';
 
 export function renderContractsPage() {
   const user = authService.getCurrentUser();
-  const isLegal = authService.isLegalTeam();
+  if (!user) return '';
+
+  const canCreate = authService.hasPermission(PERMISSIONS.CREATE_CONTRACTS);
+  const canExport = authService.hasPermission(PERMISSIONS.EXPORT_REPORTS);
+  const canViewAll = authService.hasPermission(PERMISSIONS.ASSIGN_REQUESTS) || authService.isChairman();
   const contracts = contractService.getContracts();
   const expiringSoon = contracts.filter(c => c.status === 'EXPIRING_SOON');
 
@@ -28,12 +32,24 @@ export function renderContractsPage() {
           </div>
         </div>
         <div style="display: flex; gap: 10px;">
-          <button class="btn btn-secondary btn-sm" onclick="window.exportContractsCsv()">
-            <span>📥 Export Contracts CSV</span>
-          </button>
-          <button class="btn btn-primary btn-sm" id="create-contract-btn">
-            <span>+ Create Contract Record</span>
-          </button>
+          ${
+            canExport
+              ? `
+            <button class="btn btn-secondary btn-sm" onclick="window.exportContractsCsv()">
+              <span>📥 Export Contracts CSV</span>
+            </button>
+          `
+              : ''
+          }
+          ${
+            canCreate
+              ? `
+            <button class="btn btn-primary btn-sm" id="create-contract-btn">
+              <span>+ Create Contract Record</span>
+            </button>
+          `
+              : ''
+          }
         </div>
       </div>
 
@@ -95,7 +111,7 @@ export function renderContractsPage() {
         </div>
 
         ${
-          isLegal
+          canViewAll
             ? `
           <div>
             <select id="contract-dept-filter" class="form-select" style="min-width: 160px;">

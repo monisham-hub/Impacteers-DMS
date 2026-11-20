@@ -27,6 +27,10 @@ class CommentService {
     const req = db.data.requests.find(r => r.id === requestId);
     if (!req) throw new Error('Request not found.');
 
+    if (!authService.canAccessRequest(req)) {
+      throw new Error(`Access Denied: You cannot comment on request ${req.requestId}.`);
+    }
+
     // Enforce rule: only Legal can create Internal Legal Notes
     if (isInternalLegalOnly && !authService.isLegalTeam()) {
       throw new Error('Unauthorized: Only Legal Team members can create Internal Legal Notes.');
@@ -94,7 +98,12 @@ class CommentService {
    * Get comments for a request with strict Internal Note protection
    */
   getCommentsForRequest(requestId) {
-    const comments = db.data.comments.filter(c => c.requestId === requestId);
+    const req = db.data.requests.find(r => r.id === requestId || r.requestId === requestId);
+    if (req && !authService.canAccessRequest(req)) {
+      throw new Error(`Access Denied: You cannot view comments for request ${req.requestId}.`);
+    }
+
+    const comments = db.data.comments.filter(c => c.requestId === requestId || (req && c.requestId === req.id));
     const canViewInternal = authService.canViewInternalNotes();
 
     return comments.filter(c => {

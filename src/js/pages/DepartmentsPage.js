@@ -14,9 +14,13 @@ export function renderDepartmentsPage(selectedDeptId = null) {
   const isChairman = authService.isChairman();
 
   let allDocs = documentService.getDocuments();
-  
+
   if (selectedDeptId && selectedDeptId !== 'ALL') {
-    allDocs = allDocs.filter(d => d.departmentId === selectedDeptId || (selectedDeptId === 'LEGAL_ONLY' && (d.departmentId === 'LEGAL_ONLY' || d.isPrivilegedOnly)));
+    allDocs = allDocs.filter(d =>
+      d.departmentId === selectedDeptId ||
+      (Array.isArray(d.sharedWithDeptIds) && d.sharedWithDeptIds.includes(selectedDeptId)) ||
+      (selectedDeptId === 'LEGAL_ONLY' && (d.departmentId === 'LEGAL_ONLY' || d.isPrivilegedOnly))
+    );
   }
 
   return `
@@ -51,9 +55,11 @@ export function renderDepartmentsPage(selectedDeptId = null) {
         </button>
 
         ${DEPARTMENTS.map(d => {
-          const count = documentService.getDocuments().filter(doc => doc.departmentId === d.id).length;
-          const isSelected = selectedDeptId === d.id;
-          return `
+    const count = documentService.getDocuments().filter(doc =>
+      doc.departmentId === d.id || (Array.isArray(doc.sharedWithDeptIds) && doc.sharedWithDeptIds.includes(d.id))
+    ).length;
+    const isSelected = selectedDeptId === d.id;
+    return `
             <button 
               class="btn btn-sm ${isSelected ? 'btn-primary' : 'btn-secondary'}" 
               style="border-radius: 20px; padding: 5px 14px; font-size: 12px; font-weight: 600; white-space: nowrap;"
@@ -62,11 +68,10 @@ export function renderDepartmentsPage(selectedDeptId = null) {
               ${d.name} (${count})
             </button>
           `;
-        }).join('')}
+  }).join('')}
 
-        ${
-          isLegal || isChairman
-            ? `
+        ${isLegal || isChairman
+      ? `
           <button 
             class="btn btn-sm ${selectedDeptId === 'LEGAL_ONLY' ? 'btn-primary' : 'btn-secondary'}" 
             style="border-radius: 20px; padding: 5px 14px; font-size: 12px; font-weight: 600; white-space: nowrap;"
@@ -75,8 +80,8 @@ export function renderDepartmentsPage(selectedDeptId = null) {
             🔒 Legal Vault
           </button>
         `
-            : ''
-        }
+      : ''
+    }
       </div>
 
       <!-- Search Bar -->
@@ -188,9 +193,8 @@ export function renderDatabaseDocRows(allDocs) {
           >
             📥 Download
           </button>
-          ${
-            isLegal
-              ? `
+          ${isLegal
+          ? `
             <button 
               class="btn btn-secondary btn-sm" 
               style="padding: 3px 8px; font-size: 11px; font-weight: 600; color: #DC2626; border-color: #FECDD3;" 
@@ -200,8 +204,8 @@ export function renderDatabaseDocRows(allDocs) {
               🗑️ Delete
             </button>
           `
-              : ''
-          }
+          : ''
+        }
         </div>
       </td>
     </tr>

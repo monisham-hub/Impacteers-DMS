@@ -10,10 +10,16 @@ import { authService } from '../services/authService.js';
 import { requestService } from '../services/requestService.js';
 import { contractService } from '../services/contractService.js';
 import { documentService } from '../services/documentService.js';
-import { DEFAULT_REQUEST_TYPES, REQUEST_PRIORITIES, DEPARTMENTS } from '../constants.js';
+import { DEFAULT_REQUEST_TYPES, REQUEST_PRIORITIES, DEPARTMENTS, USER_ROLES, PERMISSIONS } from '../constants.js';
 
 export function openCreateRequestModal() {
+  if (!authService.hasPermission(PERMISSIONS.CREATE_REQUESTS)) {
+    Toast.error('Permission denied: You do not have permission to create legal requests.');
+    return;
+  }
+
   const user = authService.getCurrentUser();
+  if (!user) return;
   const availableDepts = authService.isLegalTeam()
     ? db.data.departments
     : db.data.departments.filter(d => d.id === user.departmentId || !user.departmentId);
@@ -171,11 +177,16 @@ export function openCreateRequestModal() {
 }
 
 export function openAcceptModal(requestId) {
+  if (!authService.hasPermission(PERMISSIONS.ASSIGN_REQUESTS)) {
+    Toast.error('Permission denied: You do not have permission to accept legal requests.');
+    return;
+  }
+
   const req = requestService.getRequestById(requestId);
   if (!req) return;
 
   const legalUsers = db.data.users.filter(
-    u => u.role === 'SUPER_ADMIN' || u.role === 'LEGAL_ADMIN' || u.role === 'LEGAL_MEMBER'
+    u => u.role === USER_ROLES.LEGAL_MANAGER || u.role === 'LEGAL_ADMIN'
   );
 
   const html = `
@@ -235,6 +246,11 @@ export function openAcceptModal(requestId) {
 }
 
 export function openRejectModal(requestId) {
+  if (!authService.hasPermission(PERMISSIONS.ASSIGN_REQUESTS)) {
+    Toast.error('Permission denied: You do not have permission to reject legal requests.');
+    return;
+  }
+
   const req = requestService.getRequestById(requestId);
   if (!req) return;
 
@@ -283,6 +299,11 @@ export function openRejectModal(requestId) {
 }
 
 export function openRescheduleModal(requestId) {
+  if (!authService.hasPermission(PERMISSIONS.ASSIGN_REQUESTS) && !authService.hasPermission(PERMISSIONS.EDIT_REQUESTS)) {
+    Toast.error('Permission denied: You do not have permission to reschedule legal requests.');
+    return;
+  }
+
   const req = requestService.getRequestById(requestId);
   if (!req) return;
 

@@ -25,7 +25,11 @@ export function renderDepartmentDocumentsPage(targetDeptId = null) {
     `;
   }
 
-  const docs = db.data.documents.filter(d => d.departmentId === dept.id || d.departmentId === 'ALL');
+  const docs = db.data.documents.filter(d => 
+    d.departmentId === dept.id || 
+    d.departmentId === 'ALL' || 
+    (Array.isArray(d.sharedWithDeptIds) && d.sharedWithDeptIds.includes(dept.id))
+  );
 
   return `
     <div class="content-container" style="max-width: 1200px;">

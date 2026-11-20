@@ -5,6 +5,7 @@
 
 import { db } from '../db.js';
 import { authService } from './authService.js';
+import { USER_ROLES } from '../constants.js';
 
 class NotificationService {
   /**
@@ -36,7 +37,7 @@ class NotificationService {
    */
   broadcastToLegal({ title, message, category = 'REQUEST', linkUrl = '' }) {
     const legalUsers = db.data.users.filter(
-      u => u.role === 'SUPER_ADMIN' || u.role === 'LEGAL_ADMIN' || u.role === 'LEGAL_MEMBER'
+      u => u.role === USER_ROLES.LEGAL_MANAGER || u.role === 'LEGAL_ADMIN'
     );
     legalUsers.forEach(u => {
       this.send({ userId: u.id, title, message, category, linkUrl });
@@ -58,23 +59,30 @@ class NotificationService {
   }
 
   markAsRead(notificationId) {
+    const user = authService.getCurrentUser();
+    if (!user) return;
     const notif = db.data.notifications.find(n => n.id === notificationId);
-    if (notif) {
+    if (notif && notif.userId === user.id) {
       notif.isRead = true;
       db.saveToStorage();
-      window.dispatchEvent(new CustomEvent('notification:updated'));
+      if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+        window.dispatchEvent(new CustomEvent('notification:updated'));
+      }
     }
   }
 
   markAllAsRead() {
     const user = authService.getCurrentUser();
+    if (!user) return;
     db.data.notifications.forEach(n => {
       if (n.userId === user.id) {
         n.isRead = true;
       }
     });
     db.saveToStorage();
-    window.dispatchEvent(new CustomEvent('notification:updated'));
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(new CustomEvent('notification:updated'));
+    }
   }
 }
 

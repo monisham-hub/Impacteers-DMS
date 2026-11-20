@@ -6,6 +6,7 @@
 import { db } from '../db.js';
 import { authService } from './authService.js';
 import { auditService } from './auditService.js';
+import { PERMISSIONS } from '../constants.js';
 
 class DocumentService {
   /**
@@ -83,6 +84,10 @@ class DocumentService {
     fileSizeBytes = 2000000,
     changeDescription = 'Initial document upload'
   }) {
+    if (!authService.hasPermission(PERMISSIONS.UPLOAD_DOCUMENTS)) {
+      throw new Error('Unauthorized: You do not have permission to upload documents.');
+    }
+
     const user = authService.getCurrentUser();
     const dept = db.data.departments.find(d => d.id === departmentId);
     if (!dept) throw new Error('Invalid department specified.');
@@ -158,6 +163,10 @@ class DocumentService {
     changeDescription,
     documentStatus = 'LEGAL_REVIEWED'
   }) {
+    if (!authService.hasPermission(PERMISSIONS.EDIT_DOCUMENTS)) {
+      throw new Error('Unauthorized: You do not have permission to edit documents.');
+    }
+
     const doc = this.getDocumentById(docId);
     if (!doc) throw new Error('Document not found.');
 
@@ -203,8 +212,8 @@ class DocumentService {
    * Soft delete / Archive a document
    */
   archiveDocument(docId, { reason = '' } = {}) {
-    if (!authService.isLegalAdmin()) {
-      throw new Error('Unauthorized: Only Legal Administrators can archive repository documents.');
+    if (!authService.hasPermission(PERMISSIONS.DELETE_DOCUMENTS)) {
+      throw new Error('Unauthorized: Only users with document deletion permissions can archive repository documents.');
     }
 
     const doc = this.getDocumentById(docId);
@@ -272,8 +281,8 @@ class DocumentService {
     remarks = ''
   }) {
     const user = authService.getCurrentUser();
-    if (!authService.isLegalManager()) {
-      throw new Error('Only the Legal Manager can upload documents to the central vault.');
+    if (!authService.hasPermission(PERMISSIONS.APPROVE_DOCUMENTS) && !authService.isLegalManager()) {
+      throw new Error('Unauthorized: Only users with document approval permissions can upload documents to the central vault.');
     }
     if (!title || !documentType || !fileName) {
       throw new Error('Please fill in document title, type, and file.');
@@ -346,8 +355,8 @@ class DocumentService {
    */
   deleteDocument(docId) {
     const user = authService.getCurrentUser();
-    if (!authService.isLegalManager() && !authService.isLegalAdmin()) {
-      throw new Error('Unauthorized: Only Legal team members can delete documents.');
+    if (!authService.hasPermission(PERMISSIONS.DELETE_DOCUMENTS)) {
+      throw new Error('Unauthorized: Only users with document deletion permissions can delete documents.');
     }
     const index = db.data.documents.findIndex(d => d.id === docId);
     if (index === -1) throw new Error('Document not found.');
@@ -373,8 +382,8 @@ class DocumentService {
    */
   deleteAllDocuments() {
     const user = authService.getCurrentUser();
-    if (!authService.isLegalAdmin() && !authService.isLegalManager()) {
-      throw new Error('Unauthorized: Only Legal Managers can delete all vault documents.');
+    if (!authService.hasPermission(PERMISSIONS.DELETE_DOCUMENTS)) {
+      throw new Error('Unauthorized: Only users with document deletion permissions can delete all vault documents.');
     }
 
     const count = db.data.documents.length;

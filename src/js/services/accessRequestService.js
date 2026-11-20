@@ -39,7 +39,7 @@ class AccessRequestService {
    * A new user must first request permission to log in to the software.
    * Fields: Full Name, Official Email, Department, Designation / Role, Reason for Request
    */
-  createLoginAccessRequest({ fullName, email, departmentId, designation = 'Team Member', reason = '' } = {}) {
+  createLoginAccessRequest({ fullName, email, departmentId, designation = 'Team Member', reason = '', requestedDepartments = [] } = {}) {
     if (!fullName || !fullName.trim()) {
       throw new Error('Please provide your Full Name.');
     }
@@ -47,10 +47,10 @@ class AccessRequestService {
       throw new Error('Please provide a valid Official Email address.');
     }
     if (!departmentId) {
-      throw new Error('Please select your assigned Department.');
+      throw new Error('Please select your Current Department / Organisation.');
     }
     if (!reason || !reason.trim()) {
-      throw new Error('Please provide a reason for the login access request.');
+      throw new Error('Please provide a reason for the access request.');
     }
 
     const dept = DEPARTMENTS.find(d => d.id === departmentId) || {
@@ -58,23 +58,63 @@ class AccessRequestService {
       name: 'General'
     };
 
+    // If no requested departments chosen, default to user's current department
+    const reqDepts = Array.isArray(requestedDepartments) && requestedDepartments.length > 0
+      ? Array.from(new Set(requestedDepartments))
+      : [dept.id];
+
+    const reqDeptNames = reqDepts.map(id => DEPARTMENTS.find(d => d.id === id)?.name || id);
+
+    let user = db.data.users?.find(u => u.email?.toLowerCase() === email.trim().toLowerCase());
+    if (!user) {
+      user = {
+        id: 'usr-' + Date.now().toString(36),
+        name: fullName.trim(),
+        email: email.trim().toLowerCase(),
+        role: 'BUSINESS_USER',
+        roleLabel: `${dept.name} Stakeholder`,
+        departmentId: dept.id,
+        departmentName: dept.name,
+        avatar: fullName.trim().charAt(0).toUpperCase() || 'U',
+        tagline: designation ? designation.trim() : 'Team Member',
+        isActive: true,
+        approvalStatus: 'PENDING',
+        loginApproved: false,
+        permissions: [],
+        grantedDatabases: [],
+        approvedDownloads: []
+      };
+      if (!Array.isArray(db.data.users)) db.data.users = [];
+      db.data.users.push(user);
+      db.saveToStorage();
+      db.syncToFirestore('users', user.id, user);
+    }
+
     const requestId = this.generateRequestId();
     const newRequest = {
       id: requestId,
       requestId: requestId,
-      userId: null,
+      userId: user.id,
       userName: fullName.trim(),
       userEmail: email.trim().toLowerCase(),
       departmentId: dept.id,
       departmentName: dept.name,
+      currentDepartmentId: dept.id,
+      currentDepartmentName: dept.name,
+      requestedDepartments: reqDepts,
+      requestedDepartmentNames: reqDeptNames,
+      approvedDepartments: [],
+      approvedDepartmentNames: [],
+      deniedDepartments: [],
+      deniedDepartmentNames: [],
       designation: designation ? designation.trim() : 'Team Member',
       requestType: ACCESS_REQUEST_TYPES.LOGIN_ACCESS,
       requestTypeLabel: 'Login Access',
       targetItem: {
         application: 'Impacteers DMS',
-        scope: 'Software Workspace Login'
+        scope: reqDeptNames.join(', ')
       },
-      itemLabel: 'Software Workspace Login',
+      itemLabel: `Login + ${reqDeptNames.join(', ')}`,
       reason: reason.trim(),
       status: ACCESS_STATUSES.PENDING,
       createdAt: new Date().toISOString(),
@@ -96,7 +136,8 @@ class AccessRequestService {
       objectType: 'ACCESS_REQUEST',
       objectId: newRequest.id,
       newValue: {
-        department: dept.name,
+        currentDepartment: dept.name,
+        requestedDepartments: reqDeptNames,
         user: email.trim().toLowerCase(),
         designation: newRequest.designation,
         reason: newRequest.reason
@@ -104,8 +145,8 @@ class AccessRequestService {
     });
 
     notificationService.broadcastToLegal({
-      title: 'New Login Access Request',
-      message: `${fullName.trim()} (${dept.name} - ${newRequest.designation}) requested login access.`,
+      title: 'New Login & Database Access Request',
+      message: `${fullName.trim()} (${dept.name} - ${newRequest.designation}) requested login & access to: ${reqDeptNames.join(', ')}.`,
       category: 'ACCESS',
       linkUrl: `#/access`
     });
@@ -333,9 +374,11 @@ class AccessRequestService {
   }
 
   /**
-   * Legal Admin: Approve Access Request
+   * Legal Admin: Approve Access Request (Individual, Selective, or Complete)
+   * @param {string} requestId
+   * @param {object} options - { approvedDepartments: string[], grantAll: boolean }
    */
-  approveRequest(requestId) {
+  approveRequest(requestId, options = {}) {
     if (!authService.isLegalManager()) {
       throw new Error('Unauthorized: Only the Legal Admin can approve access requests.');
     }
@@ -345,10 +388,35 @@ class AccessRequestService {
     if (!request) throw new Error('Access request not found.');
 
     const admin = authService.getCurrentUser();
+    if (admin && (request.userId === admin.id || request.userEmail?.toLowerCase() === admin.email?.toLowerCase())) {
+      if (!authService.isLegalAdmin()) {
+        throw new Error('Unauthorized: You cannot approve your own access request.');
+      }
+    }
+
     request.status = ACCESS_STATUSES.APPROVED;
     request.reviewedAt = new Date().toISOString();
-    request.reviewedBy = admin ? admin.email : 'monisha@impacteers.club';
+    request.reviewedBy = admin ? admin.email : 'admin@impacteers.club';
     request.denialReason = null;
+
+    // Calculate departments to approve
+    let deptsToGrant = [];
+    if (options.grantAll) {
+      deptsToGrant = DEPARTMENTS.map(d => d.id);
+    } else if (Array.isArray(options.approvedDepartments) && options.approvedDepartments.length > 0) {
+      deptsToGrant = options.approvedDepartments;
+    } else if (Array.isArray(request.requestedDepartments) && request.requestedDepartments.length > 0) {
+      deptsToGrant = request.requestedDepartments;
+    } else if (request.departmentId) {
+      deptsToGrant = [request.departmentId];
+    }
+
+    request.approvedDepartments = deptsToGrant;
+    request.approvedDepartmentNames = deptsToGrant.map(id => DEPARTMENTS.find(d => d.id === id)?.name || id);
+    if (Array.isArray(request.requestedDepartments) && request.requestedDepartments.length > 0) {
+      request.deniedDepartments = request.requestedDepartments.filter(id => !deptsToGrant.includes(id));
+      request.deniedDepartmentNames = request.deniedDepartments.map(id => DEPARTMENTS.find(d => d.id === id)?.name || id);
+    }
 
     // Grant access to user profile
     let targetUser = db.data.users.find(u => u.id === request.userId || u.email?.toLowerCase() === request.userEmail?.toLowerCase());
@@ -385,10 +453,17 @@ class AccessRequestService {
         targetUser.approvalStatus = ACCESS_STATUSES.APPROVED;
         targetUser.loginApproved = true;
         targetUser.isActive = true;
+        deptsToGrant.forEach(deptId => {
+          if (!targetUser.grantedDatabases.includes(deptId)) {
+            targetUser.grantedDatabases.push(deptId);
+          }
+        });
       } else if (request.requestType === ACCESS_REQUEST_TYPES.DATABASE_ACCESS) {
-        if (!targetUser.grantedDatabases.includes(request.departmentId)) {
-          targetUser.grantedDatabases.push(request.departmentId);
-        }
+        deptsToGrant.forEach(deptId => {
+          if (!targetUser.grantedDatabases.includes(deptId)) {
+            targetUser.grantedDatabases.push(deptId);
+          }
+        });
       } else if (request.requestType === ACCESS_REQUEST_TYPES.DOCUMENT_DOWNLOAD) {
         const docId = request.targetItem?.documentId;
         if (docId && !targetUser.approvedDownloads.includes(docId)) {
@@ -410,6 +485,7 @@ class AccessRequestService {
         status: ACCESS_STATUSES.APPROVED,
         requestType: request.requestType,
         targetItem: request.itemLabel,
+        approvedDepartments: request.approvedDepartmentNames,
         approvedFor: request.userEmail
       }
     });
@@ -417,7 +493,7 @@ class AccessRequestService {
     notificationService.send({
       userId: request.userId,
       title: 'Access Request Approved ✅',
-      message: `Your request for ${request.itemLabel} has been approved by the Legal Admin.`,
+      message: `Your request for ${request.itemLabel} was approved (Granted databases: ${request.approvedDepartmentNames.join(', ')}).`,
       category: 'ACCESS',
       linkUrl: `#/access`
     });
@@ -426,6 +502,49 @@ class AccessRequestService {
       window.dispatchEvent(new CustomEvent('access:updated', { detail: request }));
     }
     return request;
+  }
+
+  /**
+   * Legal Admin: Direct User Access Profile Management
+   * Allows adding or removing individual database permissions anytime.
+   */
+  updateUserAccessProfile(userId, { grantedDatabases, loginApproved, approvalStatus } = {}) {
+    if (!authService.isLegalAdmin()) {
+      throw new Error('Unauthorized: Only the Legal Admin can update user access profiles.');
+    }
+
+    const targetUser = db.data.users.find(u => u.id === userId || u.email?.toLowerCase() === userId?.toLowerCase());
+    if (!targetUser) throw new Error('User not found.');
+
+    if (Array.isArray(grantedDatabases)) {
+      targetUser.grantedDatabases = [...new Set(grantedDatabases)];
+    }
+    if (typeof loginApproved === 'boolean') {
+      targetUser.loginApproved = loginApproved;
+    }
+    if (approvalStatus) {
+      targetUser.approvalStatus = approvalStatus;
+    }
+
+    db.saveToStorage();
+    db.syncToFirestore('users', targetUser.id, targetUser);
+
+    auditService.log({
+      action: 'UPDATE_USER_ACCESS_PROFILE',
+      objectType: 'USER_PROFILE',
+      objectId: targetUser.id,
+      newValue: {
+        user: targetUser.email,
+        grantedDatabases: targetUser.grantedDatabases,
+        loginApproved: targetUser.loginApproved,
+        approvalStatus: targetUser.approvalStatus
+      }
+    });
+
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(new CustomEvent('access:updated', { detail: targetUser }));
+    }
+    return targetUser;
   }
 
   /**
@@ -443,7 +562,7 @@ class AccessRequestService {
     const admin = authService.getCurrentUser();
     request.status = ACCESS_STATUSES.DENIED;
     request.reviewedAt = new Date().toISOString();
-    request.reviewedBy = admin ? admin.email : 'monisha@impacteers.club';
+    request.reviewedBy = admin ? admin.email : 'admin@impacteers.club';
     request.denialReason = denialReason ? denialReason.trim() : 'Request denied by Legal Admin.';
 
     // Update target user record if it exists

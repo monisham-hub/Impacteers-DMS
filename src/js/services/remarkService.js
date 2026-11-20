@@ -24,6 +24,10 @@ class RemarkService {
     const req = db.data.requests.find(r => r.id === requestId);
     if (!req) throw new Error('Request not found.');
 
+    if (!authService.canAccessRequest(req)) {
+      throw new Error(`Access Denied: You cannot add remarks to request ${req.requestId}.`);
+    }
+
     const newRemark = {
       id: `rem-${Date.now()}`,
       requestId,
@@ -36,6 +40,7 @@ class RemarkService {
       replies: []
     };
 
+    if (!Array.isArray(db.data.legalRemarks)) db.data.legalRemarks = [];
     db.data.legalRemarks.unshift(newRemark);
     req.updatedAt = new Date().toISOString();
     db.saveToStorage();
@@ -70,8 +75,14 @@ class RemarkService {
   addReply(remarkId, { text }) {
     if (!text || !text.trim()) throw new Error('Reply text cannot be empty.');
 
-    const remark = db.data.legalRemarks.find(r => r.id === remarkId);
+    const list = Array.isArray(db.data.legalRemarks) ? db.data.legalRemarks : [];
+    const remark = list.find(r => r.id === remarkId);
     if (!remark) throw new Error('Remark not found.');
+
+    const req = db.data.requests.find(r => r.id === remark.requestId);
+    if (req && !authService.canAccessRequest(req)) {
+      throw new Error(`Access Denied: You cannot reply to remarks for request ${req.requestId}.`);
+    }
 
     const user = authService.getCurrentUser();
     const reply = {
@@ -94,7 +105,6 @@ class RemarkService {
     });
 
     // Notify assigned legal counsel or requestor
-    const req = db.data.requests.find(r => r.id === remark.requestId);
     if (req && req.assignedLegalId && user.id !== req.assignedLegalId) {
       notificationService.send({
         userId: req.assignedLegalId,
@@ -113,8 +123,14 @@ class RemarkService {
    * Update remark resolution status (OPEN -> IN_PROGRESS -> RESOLVED)
    */
   updateStatus(remarkId, newStatus) {
-    const remark = db.data.legalRemarks.find(r => r.id === remarkId);
+    const list = Array.isArray(db.data.legalRemarks) ? db.data.legalRemarks : [];
+    const remark = list.find(r => r.id === remarkId);
     if (!remark) throw new Error('Remark not found.');
+
+    const req = db.data.requests.find(r => r.id === remark.requestId);
+    if (req && !authService.canAccessRequest(req)) {
+      throw new Error(`Access Denied: You cannot update remarks for request ${req.requestId}.`);
+    }
 
     const user = authService.getCurrentUser();
     const prevStatus = remark.status;
