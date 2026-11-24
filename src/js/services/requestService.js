@@ -74,7 +74,7 @@ class RequestService {
   /**
    * Create a new simple legal request
    */
-  createRequest({ title, requestType, priority = 'MEDIUM', requiredByDate, description, attachedDocument = null, comment = '' }) {
+  async createRequest({ title, requestType, priority = 'MEDIUM', requiredByDate, description, attachedDocument = null, comment = '', recordId = null, requestorUid = null }) {
     const user = authService.getCurrentUser();
     if (!user) throw new Error('User not logged in.');
 
@@ -87,7 +87,7 @@ class RequestService {
     const count = db.data.requests.length + 1;
     const formattedNum = String(count).padStart(4, '0');
     const newRequestId = `LEG-${currentYear}-${formattedNum}`;
-    const newId = `req-${Date.now()}`;
+    const newId = recordId || `req-${crypto.randomUUID()}`;
 
     const newRequest = {
       id: newId,
@@ -98,6 +98,7 @@ class RequestService {
       departmentId: dept.id,
       departmentName: dept.name,
       requestorId: user.id,
+      ...(requestorUid ? { requestorUid } : {}),
       requestorName: user.name,
       requestorRole: user.tagline || user.roleLabel || 'Employee',
       assignedLegalId: 'usr-monisha',
@@ -117,7 +118,12 @@ class RequestService {
     };
 
     const safeRequest = JSON.parse(JSON.stringify(newRequest)); // Ensure no undefined values which crash Firestore
-    db.data.requests.unshift(safeRequest);
+    if (attachedDocument?.storagePath) {
+      await db.commitFileRecords([{ collectionName: 'requests', data: safeRequest }]);
+    }
+    const existing = db.data.requests.findIndex(request => request.id === safeRequest.id);
+    if (existing === -1) db.data.requests.unshift(safeRequest);
+    else db.data.requests[existing] = safeRequest;
 
     // Initial conversation message
     db.data.comments.push({
@@ -132,7 +138,7 @@ class RequestService {
     });
 
     db.saveToStorage();
-    db.syncToFirestore('requests', safeRequest.id, safeRequest);
+    if (!attachedDocument?.storagePath) db.syncToFirestore('requests', safeRequest.id, safeRequest);
 
     // Notify Monisha
     notificationService.send({
@@ -449,20 +455,21 @@ class RequestService {
   /**
    * Upload reviewed document with optional legal remarks & comments (Monisha)
    */
-  uploadReviewedDocument(requestId, { name, size = '2.0 MB', remarkText = '', commentText = '' }) {
+  async uploadReviewedDocument(requestId, { name, size = '2.0 MB', remarkText = '', commentText = '', storagePath = null, mimeType = null, byteLength = null }) {
     if (!authService.isLegalManager()) throw new Error('Only Legal Manager can upload reviewed documents.');
-    const req = db.data.requests.find(r => r.id === requestId);
-    if (!req) throw new Error('Request not found.');
+    const current = db.data.requests.find(r => r.id === requestId);
+    if (!current) throw new Error('Request not found.');
 
+    const req = { ...current, legalRemarks: [...(current.legalRemarks || [])] };
     req.reviewedDocument = {
       name,
       size,
+      ...(storagePath ? { storagePath, mimeType, byteLength } : {}),
       uploadedBy: 'Monisha',
       uploadedAt: new Date().toISOString()
     };
 
     if (remarkText && remarkText.trim()) {
-      req.legalRemarks = req.legalRemarks || [];
       req.legalRemarks.push({
         id: `rem-${Date.now()}`,
         text: remarkText.trim(),
@@ -472,6 +479,13 @@ class RequestService {
 
     req.status = 'BUSINESS_ACTION_REQUIRED';
     req.updatedAt = new Date().toISOString();
+
+    const { id, reviewedDocument, legalRemarks, status, updatedAt } = req;
+    if (storagePath) {
+      await db.commitFileRecords([{ collectionName: 'requests', data: { id, reviewedDocument, legalRemarks, status, updatedAt }, update: true }]);
+    }
+    const local = db.data.requests.find(record => record.id === id);
+    if (local) Object.assign(local, { reviewedDocument, legalRemarks, status, updatedAt });
 
     const fullComment = commentText && commentText.trim()
       ? `Uploaded reviewed version: ${name}\n\nReview Notes: ${remarkText.trim() ? remarkText.trim() + '\n\n' : ''}${commentText.trim()}`
@@ -489,7 +503,7 @@ class RequestService {
     });
 
     db.saveToStorage();
-    if (typeof req !== 'undefined') db.syncToFirestore('requests', req.id, req);
+    if (!storagePath) db.syncToFirestore('requests', req.id, req);
 
     notificationService.send({
       userId: req.requestorId,
@@ -550,15 +564,19 @@ class RequestService {
   /**
    * Upload Final Signed Document (Business or Legal) -> Automatically Completes Request and Publishes to Department Documents
    */
-  uploadFinalSignedDocument(requestId, { name, size = '3.0 MB', commentText = '', dataUrl = null, mimeType = null }) {
+  async uploadFinalSignedDocument(requestId, { name, size = '3.0 MB', commentText = '', dataUrl = null, mimeType = null, storagePath = null, byteLength = null }) {
     const user = authService.getCurrentUser();
-    const req = db.data.requests.find(r => r.id === requestId);
-    if (!req) throw new Error('Request not found.');
+    const current = db.data.requests.find(r => r.id === requestId);
+    if (!current) throw new Error('Request not found.');
 
+    if (!user || !authService.canMutate() || !authService.canAccessRequest(current)) throw new Error('You cannot upload files for this request.');
+
+    const req = { ...current };
     req.finalDocument = {
       name,
       size,
       dataUrl,
+      ...(storagePath ? { storagePath, byteLength } : {}),
       mimeType: mimeType || 'application/pdf',
       uploadedBy: user.name,
       uploadedAt: new Date().toISOString(),
@@ -571,26 +589,35 @@ class RequestService {
 
     // Automatically publish to Department Documents Repository
     const finalDocName = name;
-    const docId = `doc-${Date.now()}`;
+    const docId = `doc-final-${req.id}`;
     const exists = db.data.documents.some(d => d.linkedRequestId === req.id && d.fileName === finalDocName);
     
-    if (!exists) {
-      const newDoc = {
-        id: docId,
-        title: req.title,
-        documentType: req.requestType.includes('MOU') ? 'MOU' : req.requestType.includes('NDA') ? 'NDA' : 'Agreement',
-        departmentId: req.departmentId,
-        departmentName: req.departmentName,
-        status: 'Executed',
-        fileName: finalDocName,
-        fileSize: size || '2.5 MB',
-        uploadedBy: user.name,
-        updatedAt: new Date().toISOString().split('T')[0],
-        linkedRequestId: req.id,
-        isFinal: true
-      };
+    const newDoc = exists ? null : {
+      id: docId,
+      title: req.title,
+      documentType: req.requestType.includes('MOU') ? 'MOU' : req.requestType.includes('NDA') ? 'NDA' : 'Agreement',
+      departmentId: req.departmentId,
+      departmentName: req.departmentName,
+      status: 'Executed',
+      fileName: finalDocName,
+      fileSize: size || '2.5 MB',
+      uploadedBy: user.name,
+      updatedAt: new Date().toISOString().split('T')[0],
+      linkedRequestId: req.id,
+      isFinal: true
+    };
+
+    const { id, finalDocument, status, updatedAt } = req;
+    if (storagePath) {
+      const records = [{ collectionName: 'requests', data: { id, finalDocument, status, updatedAt }, update: true }];
+      if (newDoc) records.push({ collectionName: 'documents', data: newDoc });
+      await db.commitFileRecords(records);
+    }
+    const local = db.data.requests.find(record => record.id === id);
+    if (local) Object.assign(local, { finalDocument, status, updatedAt });
+    if (newDoc && !db.data.documents.some(record => record.id === newDoc.id)) {
       db.data.documents.unshift(newDoc);
-      db.syncToFirestore('documents', newDoc.id, newDoc);
+      if (!storagePath) db.syncToFirestore('documents', newDoc.id, newDoc);
     }
 
     db.data.comments.push({
@@ -605,7 +632,7 @@ class RequestService {
     });
 
     db.saveToStorage();
-    if (typeof req !== 'undefined') db.syncToFirestore('requests', req.id, req);
+    if (!storagePath) db.syncToFirestore('requests', req.id, req);
 
     notificationService.send({
       userId: 'usr-monisha',

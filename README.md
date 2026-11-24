@@ -12,7 +12,7 @@
 3. **Version-Controlled Document Review**: Immutable multi-version history (`v1 Original Draft`, `v2 Legal Redlines`, `vFinal Executed Agreement`).
 4. **Centralized Legal Repository & Vault**: Global legal archive for counsel and strictly isolated department repositories for 11 business units.
 5. **Contract Lifecycle Management (CLM)**: Active contract tracking, automatic expiry alerts (90d, 60d, 30d, 15d, 7d), notice period management, and execution workflow.
-6. **In-House AI Legal Assistant**: Enterprise intelligence with permission-scoped Legal RAG grounding across Articles of Association (AOA), contracts, NDAs, and corporate policies.
+6. **Legal Assistant**: DMS record lookups, selected-file Q&A, version comparison, and drafts for review.
 7. **Immutable Security Audit Trail**: Tamper-evident logging of all events with actor, diffs, timestamps, and IP/session metadata.
 
 ---
@@ -28,7 +28,7 @@
 | **Legal Privileged Documents** | ✅ Full Access | ✅ Full Access | 🚫 Restricted | 🚫 Restricted |
 | **CLM Contract Execution** | ✅ Yes | 👁️ Executive View | 👁️ Dept Contracts | 👁️ Authorized |
 | **Audit Logs Inspection** | ✅ Full Access | ✅ Full Access | ❌ No | ❌ No |
-| **AI Legal Assistant Scope** | Global RAG | Global RAG | Dept Restricted | User Restricted |
+| **Legal Assistant Scope** | Accessible DMS records | Accessible DMS records | Accessible department records | Accessible department records |
 
 ---
 
@@ -37,7 +37,7 @@
 ```
 legal-management-system/
 ├── index.html                           # Modern HTML5 application entry point
-├── server.ps1                           # Zero-dependency PowerShell HTTP web server
+├── server.ps1                           # Windows launcher for the Node DMS server
 ├── README.md                            # Comprehensive project documentation
 ├── .gitignore                           # Standard git exclusion rules
 ├── supabase/
@@ -91,19 +91,24 @@ legal-management-system/
 
 ## 🚀 Quick Start & Local Execution
 
-This project runs **100% standalone** without requiring Node.js or `node_modules`.
+Run with Node.js 22 or newer.
 
-### 1. Launch the Server
-Open PowerShell in the project directory:
-```powershell
-powershell -ExecutionPolicy Bypass -File .\server.ps1
+```bash
+npm run dev
 ```
 
-### 2. Access the Application
-Open your browser and navigate to:
-```
-http://127.0.0.1:8080/
-```
+Open `http://localhost:8080/#/assistant` and sign in. The same assistant is available from the sidebar and the floating chat.
+
+### Legal Assistant setup
+
+- **Record lookups** use the DMS request, contract, and vault lists. Try “Show my overdue requests,” “Which contracts expire in the next 60 days?” or “Find the latest approved NDA.”
+- **AI review, comparison, and drafting** use `/api/assistant`. Set `GEMINI_API_KEY` and `FIREBASE_WEB_API_KEY` in a local `.env` file or in the Netlify Functions environment. The Firebase key is the public web API key for the same project as the app. `FIREBASE_PROJECT_ID` defaults to `impacteers-dms`, and `GEMINI_MODEL` defaults to `gemini-3.8-flash`. Rotate any Gemini key previously published in `env-config.json`.
+- **Firebase access** uses administrator-assigned [custom claims](https://firebase.google.com/docs/auth/admin/custom-claims). Set `dmsChat: true` for approved AI users. For stored-file access, set `dmsDepartment` to the account's DMS department ID and use `dmsRole` for trusted Legal or Chairman roles. Preserve other custom claims when assigning these. Users should sign out and back in after changes.
+- **Stored documents** require the rules in [firebase/assistant-storage.rules](firebase/assistant-storage.rules) to be merged into the bucket rules before rollout. Preserve rules for other paths and ensure no broader rule grants access to `dms-files/`. Enable the cross-service Firestore check when Firebase prompts for it, and configure [Storage CORS](https://firebase.google.com/docs/storage/web/download-files#cors_configuration) for your app origins. Verify the Firestore rules for request and vault records before rollout, including access from a different department.
+- **File formats** for Gemini review are PDF, DOCX, and UTF-8 TXT, up to 2 MB per file. Pick one file to ask questions, or two to compare versions. If an older document record has no stored file, attach an original copy in chat. Selected file contents go to Gemini when sent for review. Use a provider project approved for your internal legal documents.
+- **Drafts** can be copied or opened in the existing legal request form. Filling the form from chat is a preview. Submission still uses the form's normal controls.
+
+The Netlify build publishes `dist/` and deploys the assistant function from `netlify/functions/`. The local Node server serves the same assistant endpoint.
 
 ---
 

@@ -119,7 +119,7 @@ export function openCreateRequestModal() {
 
   window.activeModalClose = modal.close;
 
-  document.getElementById('submit-create-req-btn').addEventListener('click', (e) => {
+  document.getElementById('submit-create-req-btn').addEventListener('click', async (e) => {
     e.preventDefault();
     const form = document.getElementById('create-request-form');
     if (!form.checkValidity()) {
@@ -149,7 +149,7 @@ export function openCreateRequestModal() {
     }
 
     try {
-      const created = requestService.createRequest({
+      const created = await requestService.createRequest({
         title,
         requestType,
         departmentId,

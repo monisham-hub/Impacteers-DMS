@@ -184,7 +184,7 @@ export function renderDatabaseDocRows(allDocs) {
           <button 
             class="btn btn-secondary btn-sm" 
             style="padding: 3px 8px; font-size: 11px; font-weight: 600;" 
-            onclick="window.downloadDocumentFile('${fileName}', '${doc.title.replace(/'/g, "\\'")}')"
+            onclick="window.downloadVaultFileById('${encodeURIComponent(doc.id)}')"
           >
             📥 Download
           </button>

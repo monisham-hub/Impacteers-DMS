@@ -5,7 +5,7 @@
 
 import { db } from './db.js';
 import { authService } from './services/authService.js';
-import { app as firebaseApp, analytics as firebaseAnalytics } from './firebaseConfig.js';
+import { app as firebaseApp, analytics as firebaseAnalytics, auth } from './firebaseConfig.js';
 import { requestService } from './services/requestService.js';
 import { documentService } from './services/documentService.js';
 import { contractService } from './services/contractService.js';
@@ -32,7 +32,10 @@ import { renderNotificationsPage } from './pages/NotificationsPage.js';
 import { renderAuditLogsPage } from './pages/AuditLogsPage.js';
 import { renderAdminSettingsPage } from './pages/AdminSettingsPage.js';
 import { renderAboutPage } from './pages/AboutPage.js';
-import { renderFloatingLegalAssistant } from './components/FloatingLegalAssistant.js';
+import { renderFloatingLegalAssistant, mountFloatingLegalAssistant } from './components/FloatingLegalAssistant.js';
+import { mountLegalChats, getRequestDraft, clearRequestDraft, resetLegalChat } from './components/LegalChat.js';
+import { legalAssistantService } from './services/legalAssistantService.js';
+import { storeDmsFile, getDmsFile, saveDmsFile } from './services/dmsFileService.js';
 import { renderLegalAdminPage, renderUserFormModal } from './pages/LegalAdminPage.js';
 import { renderAccessManagementPage, renderRequestLoginAccessModalHtml, renderRequestDbAccessModalHtml, renderRequestDocDownloadModalHtml, renderDenialModalHtml } from './pages/AccessManagementPage.js';
 import { accessRequestService } from './services/accessRequestService.js';
@@ -332,74 +335,23 @@ class App {
       }
     };
 
-    // Global Document File Download
-    window.downloadDocumentFile = (fileName, label = 'Impacteers Legal Agreement') => {
+    window.downloadDocumentFileById = async (reqId, docField) => {
+      if (!['attachedDocument', 'reviewedDocument', 'finalDocument'].includes(docField)) return;
       try {
-        const safeName = fileName || 'Legal_Document.pdf';
-        const cleanLabel = label || 'Impacteers Document';
-        const fileContent = `===============================================================
-IMPACTEERS DOCUMENT MANAGEMENT SYSTEM (DMS)
-===============================================================
-Document File   : ${safeName}
-Title / Label   : ${cleanLabel}
-Downloaded At   : ${new Date().toLocaleString()}
-Classification  : CONFIDENTIAL & VERIFIED LEGAL ASSET
-Repository Vault: Impacteers Secure Cloud Vault
-===============================================================
-
-[VERIFIED LEGAL DOCUMENT ARTIFACT]
-1. Standard Terms & Conditions: Active and verified by Legal Counsel.
-2. Compliance Standard        : Validated against Impacteers Corporate Policies.
-3. Verification Integrity     : SHA-256 Checksum Verified.
-
----------------------------------------------------------------
-This document is a certified copy retrieved from the Impacteers
-In-House Legal & Document Management System (DMS).
-===============================================================
-`;
-        const mimeType = safeName.endsWith('.pdf')
-          ? 'application/pdf'
-          : safeName.endsWith('.docx')
-          ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
-          : 'text/plain';
-        const blob = new Blob([fileContent], { type: mimeType });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = safeName;
-        document.body.appendChild(a);
-        a.click();
-        setTimeout(() => {
-          document.body.removeChild(a);
-          URL.revokeObjectURL(url);
-        }, 100);
-        Toast.success(`Downloaded "${safeName}" successfully.`);
-      } catch (err) {
-        Toast.error('Could not download document: ' + err.message);
+        const doc = requestService.getRequestById(reqId)?.[docField];
+        if (!doc) throw new Error('Document not found.');
+        saveDmsFile(await getDmsFile(doc), doc.name);
+      } catch (error) {
+        Toast.error(error.message);
       }
     };
 
-    window.downloadDocumentFileById = (reqId, docField) => {
+    window.downloadVaultFileById = async (documentId) => {
       try {
-        const req = requestService.getRequestById(reqId);
-        const doc = req[docField];
-        if (doc && doc.dataUrl) {
-          const a = document.createElement('a');
-          a.href = doc.dataUrl;
-          a.download = doc.name || 'document';
-          document.body.appendChild(a);
-          a.click();
-          setTimeout(() => {
-            document.body.removeChild(a);
-          }, 100);
-          Toast.success(`Downloaded "${doc.name}" successfully.`);
-        } else if (doc) {
-          window.downloadDocumentFile(doc.name, req.title);
-        } else {
-          Toast.error("Document not found.");
-        }
-      } catch (err) {
-        Toast.error("Could not download: " + err.message);
+        const { file, blob } = await legalAssistantService.openSource(`vault:${decodeURIComponent(documentId)}`);
+        saveDmsFile(blob, file.name || file.fileName);
+      } catch (error) {
+        Toast.error(error.message);
       }
     };
 
@@ -832,19 +784,27 @@ In-House Legal & Document Management System (DMS).
     if (!appEl) return;
 
     const hash = window.location.hash || '#/dashboard';
-    let route = hash.replace('#/', '');
+    const [routePath, query] = hash.replace('#/', '').split('?');
+    let route = routePath;
     let subParam = null;
+    let recordId = null;
 
     if (route.includes('/')) {
       const parts = route.split('/');
       route = parts[0];
       subParam = parts[1];
+      try {
+        recordId = parts[2] ? decodeURIComponent(parts[2]) : null;
+      } catch {
+        recordId = null;
+      }
     }
 
     this.currentRoute = route;
 
     // 1. Check if user is logged in
     if (!authService.isLoggedIn() || route === 'login') {
+      resetLegalChat();
       appEl.innerHTML = renderLoginPage();
       this.setupLoginEvents();
       return;
@@ -877,6 +837,11 @@ In-House Legal & Document Management System (DMS).
       }
     } else if (route === 'create-request') {
       mainContent.innerHTML = renderCreateRequestPage();
+      if (new URLSearchParams(query).get('draft') === 'assistant' && authService.canMutate()) {
+        const description = document.getElementById('req-desc-input');
+        const draft = getRequestDraft();
+        if (description && draft) description.value = draft;
+      }
       this.setupCreateRequestEvents();
     } else if (route === 'my-requests') {
       mainContent.innerHTML = renderLegalRequestsPage({ myRequestsOnly: true });
@@ -908,7 +873,23 @@ In-House Legal & Document Management System (DMS).
       }
     } else if (route === 'assistant') {
       mainContent.innerHTML = renderLegalAssistantPage();
-      this.setupAssistantEvents();
+      if (subParam === 'contract' && recordId) {
+        const contract = legalAssistantService.getContract(recordId);
+        const card = document.createElement('section');
+        card.className = 'content-container';
+        const title = document.createElement('h1');
+        title.className = 'page-title';
+        title.textContent = contract?.name || 'Contract unavailable';
+        const details = document.createElement('p');
+        details.textContent = contract
+          ? [contract.contractId, contract.counterparty, contract.status,
+            contract.expiryDate && `Expiry ${contract.expiryDate}`,
+            contract.renewalDate && `Renewal ${contract.renewalDate}`,
+            contract.noticePeriodDays && `Notice period ${contract.noticePeriodDays} days`].filter(Boolean).join(' · ')
+          : 'This contract was removed or is outside your current access.';
+        card.append(title, details);
+        mainContent.prepend(card);
+      }
     } else if (route === 'notifications') {
       mainContent.innerHTML = renderNotificationsPage();
     } else if (route === 'audit-logs') {
@@ -926,6 +907,11 @@ In-House Legal & Document Management System (DMS).
         : renderBusinessDashboardPage();
     }
 
+    mountFloatingLegalAssistant();
+    mountLegalChats({
+      requestId: route === 'requests' ? subParam : null,
+      vaultId: route === 'assistant' && subParam === 'vault' ? recordId : null
+    });
     window.scrollTo(0, 0);
   }
 
@@ -1157,57 +1143,43 @@ In-House Legal & Document Management System (DMS).
       priorityRadios.forEach(radio => radio.addEventListener('change', updatePriorityHighlight));
       updatePriorityHighlight(); // Initialize
 
-      form.addEventListener('submit', e => {
-        e.preventDefault();
+      form.addEventListener('submit', async event => {
+        event.preventDefault();
+        if (!authService.canMutate()) return;
         const type = document.getElementById('req-type-select').value;
-        const title = document.getElementById('req-title-input').value;
+        const title = document.getElementById('req-title-input').value.trim();
         const date = document.getElementById('req-date-input').value;
-        const desc = document.getElementById('req-desc-input').value;
+        const description = document.getElementById('req-desc-input').value.trim();
         const comment = document.getElementById('req-comment-input').value;
-        const fileInput = document.getElementById('req-doc-file');
-
-        let attachedDoc = null;
-
-        const processSubmission = () => {
-          const priorityEl = form.querySelector('input[name="req-priority"]:checked');
-          const priority = priorityEl ? priorityEl.value : 'MEDIUM';
-
-          try {
-            const req = requestService.createRequest({
-              title,
-              requestType: type,
-              priority,
-              requiredByDate: date,
-              description: desc,
-              attachedDocument: attachedDoc,
-              comment
-            });
-
-            Toast.success(`Request ${req.requestId} submitted successfully to Monisha!`);
-            window.location.hash = `#/requests/${req.id}`;
-          } catch (err) {
-            Toast.error(err.message);
-          }
-        };
-
-        if (fileInput && fileInput.files && fileInput.files[0]) {
-          const file = fileInput.files[0];
-          const reader = new FileReader();
-          reader.onload = (ev) => {
-            attachedDoc = {
-              name: file.name || 'document',
-              size: `${Math.round((file.size || 0) / 1024)} KB`,
-              uploadedAt: new Date().toISOString(),
-              dataUrl: ev.target.result.length > 900000 ? ev.target.result.substring(0, 900000) : ev.target.result,
-              mimeType: file.type || 'application/octet-stream'
-            };
-            // Ensure no undefined values which cause Firestore errors
-            attachedDoc = JSON.parse(JSON.stringify(attachedDoc));
-            processSubmission();
-          };
-          reader.readAsDataURL(file);
-        } else {
-          processSubmission();
+        const file = document.getElementById('req-doc-file')?.files[0];
+        const priority = form.querySelector('input[name="req-priority"]:checked')?.value || 'MEDIUM';
+        const submit = form.querySelector('[type="submit"]');
+        if (!title || !type || !date || !description) {
+          Toast.error('Please fill in all mandatory fields.');
+          return;
+        }
+        submit.disabled = true;
+        try {
+          const recordId = `req-${crypto.randomUUID()}`;
+          const requestorUid = auth.currentUser?.uid;
+          const userDepartment = authService.getCurrentUser()?.departmentId;
+          const departmentId = db.data.departments.find(department => department.id === userDepartment)?.id;
+          const attachedDocument = file ? {
+            name: file.name, size: `${Math.round(file.size / 1024)} KB`,
+            uploadedAt: new Date().toISOString(),
+            ...await storeDmsFile('requests', recordId, file, { requestorUid, departmentId })
+          } : null;
+          const req = await requestService.createRequest({
+            title, requestType: type, priority, requiredByDate: date, description,
+            attachedDocument, comment, recordId, requestorUid
+          });
+          if (new URLSearchParams(location.hash.split('?')[1]).get('draft') === 'assistant') clearRequestDraft();
+          Toast.success(`Request ${req.requestId} submitted successfully.`);
+          window.location.hash = `#/requests/${req.id}`;
+        } catch (error) {
+          Toast.error(error.message);
+        } finally {
+          submit.disabled = false;
         }
       });
     }
@@ -1230,25 +1202,6 @@ In-House Legal & Document Management System (DMS).
         }
       });
     }
-
-    // File Download Simulator
-    window.downloadDocumentFile = (fileName, label = 'Impacteers Legal Agreement') => {
-      try {
-        const fileContent = `=== IMPACTEERS LEGAL OS ===\nDocument: ${fileName}\nCategory: ${label}\nTimestamp: ${new Date().toISOString()}\n\n[VERIFIED LEGAL DOCUMENT ARTIFACT - IMPACTEERS DOCUMENT MANAGEMENT SYSTEM]\nThis document is verified and stored in the secure legal vault.`;
-        const blob = new Blob([fileContent], { type: 'application/octet-stream' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = fileName || 'Legal_Document.pdf';
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(url);
-        Toast.success(`Downloaded ${fileName}`);
-      } catch (err) {
-        Toast.error('Could not initiate download: ' + err.message);
-      }
-    };
 
     // Upload Reviewed / Revised Doc (Monisha)
     const uploadReviewedBtn = document.getElementById('btn-upload-reviewed-doc');
@@ -1306,46 +1259,32 @@ In-House Legal & Document Management System (DMS).
           size: 'md'
         });
 
-        document.getElementById('confirm-upload-rev-btn').addEventListener('click', () => {
-          const fileInput = document.getElementById('modal-rev-file-input');
-          const remarkText = document.getElementById('modal-rev-remark-input').value;
-          const commentText = document.getElementById('modal-rev-comment-input').value;
-
-          if (!remarkText.trim()) {
+        document.getElementById('confirm-upload-rev-btn').addEventListener('click', async event => {
+          const file = document.getElementById('modal-rev-file-input')?.files[0];
+          const remarkText = document.getElementById('modal-rev-remark-input').value.trim();
+          const commentText = document.getElementById('modal-rev-comment-input').value.trim();
+          if (!remarkText) {
             Toast.error('Please enter legal review remarks.');
             return;
           }
-
-          let fileName = defaultName;
-          let fileSize = '2.4 MB';
-
-          const processUpload = (dataUrl = null, mimeType = null) => {
-            try {
-              requestService.uploadReviewedDocument(requestId, {
-                name: fileName,
-                size: fileSize,
-                remarkText: remarkText.trim(),
-                commentText: commentText.trim(),
-                dataUrl,
-                mimeType
-              });
-              Modal.close();
-              Toast.success('Reviewed document & remarks submitted to stakeholder!');
-              this.handleRoute();
-            } catch (e) {
-              Toast.error(e.message);
-            }
-          };
-
-          if (fileInput && fileInput.files && fileInput.files[0]) {
-            const file = fileInput.files[0];
-            fileName = file.name;
-            fileSize = `${Math.round(file.size / 1024)} KB`;
-            const reader = new FileReader();
-            reader.onload = (ev) => processUpload(ev.target.result.length > 900000 ? ev.target.result.substring(0, 900000) : ev.target.result, file.type);
-            reader.readAsDataURL(file);
-          } else {
-            processUpload();
+          const button = event.currentTarget;
+          button.disabled = true;
+          try {
+            const request = requestService.getRequestById(requestId);
+            if (!request || !authService.isLegalManager()) throw new Error('You cannot upload a reviewed file for this request.');
+            const storage = file ? await storeDmsFile('requests', request.id, file, request) : {};
+            await requestService.uploadReviewedDocument(request.id, {
+              name: file?.name || defaultName,
+              size: file ? `${Math.round(file.size / 1024)} KB` : '2.4 MB',
+              remarkText, commentText, ...storage
+            });
+            Modal.close();
+            Toast.success('Reviewed document and remarks submitted.');
+            this.handleRoute();
+          } catch (error) {
+            Toast.error(error.message);
+          } finally {
+            button.disabled = false;
           }
         });
       });
@@ -1399,40 +1338,29 @@ In-House Legal & Document Management System (DMS).
           size: 'md'
         });
 
-        document.getElementById('confirm-upload-final-btn').addEventListener('click', () => {
-          const fileInput = document.getElementById('modal-final-file-input');
-          const commentText = document.getElementById('modal-final-comment-input').value;
-
-          let fileName = defaultName;
-          let fileSize = '3.2 MB';
-
-          const processUpload = (dataUrl = null, mimeType = null) => {
-            try {
-              requestService.uploadFinalSignedDocument(requestId, {
-                name: fileName,
-                size: fileSize,
-                commentText: commentText.trim(),
-                dataUrl,
-                mimeType
-              });
-              Modal.close();
-              Toast.success('Final signed document uploaded! Ready for completion.');
-              this.handleRoute();
-            } catch (e) {
-              Toast.error(e.message);
-            }
-          };
-
-          if (fileInput && fileInput.files && fileInput.files[0]) {
-            const file = fileInput.files[0];
-            fileName = file.name;
-            fileSize = `${Math.round(file.size / 1024)} KB`;
-            const reader = new FileReader();
-            reader.onload = (ev) => processUpload(ev.target.result.length > 900000 ? ev.target.result.substring(0, 900000) : ev.target.result, file.type);
-            reader.readAsDataURL(file);
-          } else {
-            Toast.error('Please select a final signed document before uploading!');
+        document.getElementById('confirm-upload-final-btn').addEventListener('click', async event => {
+          const file = document.getElementById('modal-final-file-input')?.files[0];
+          const commentText = document.getElementById('modal-final-comment-input').value.trim();
+          if (!file) {
+            Toast.error('Please select a final signed document before uploading.');
             return;
+          }
+          const button = event.currentTarget;
+          button.disabled = true;
+          try {
+            const request = requestService.getRequestById(requestId);
+            if (!request || !authService.canMutate()) throw new Error('You cannot upload a signed file for this request.');
+            const storage = await storeDmsFile('requests', request.id, file, request);
+            await requestService.uploadFinalSignedDocument(request.id, {
+              name: file.name, size: `${Math.round(file.size / 1024)} KB`, commentText, ...storage
+            });
+            Modal.close();
+            Toast.success('Final signed document uploaded.');
+            this.handleRoute();
+          } catch (error) {
+            Toast.error(error.message);
+          } finally {
+            button.disabled = false;
           }
         });
       });
@@ -1564,7 +1492,7 @@ In-House Legal & Document Management System (DMS).
           size: 'md'
         });
 
-        document.getElementById('confirm-vault-save-btn').addEventListener('click', () => {
+        document.getElementById('confirm-vault-save-btn').addEventListener('click', async event => {
           const title = document.getElementById('vault-doc-title').value;
           const type = document.getElementById('vault-doc-type').value;
           const scope = document.getElementById('vault-doc-scope').value;
@@ -1578,174 +1506,37 @@ In-House Legal & Document Management System (DMS).
             return;
           }
 
-          let fileName = `${title.trim().replace(/\s+/g, '_')}.pdf`;
-          let fileSize = '2.4 MB';
-
-          if (fileInput && fileInput.files && fileInput.files[0]) {
-            fileName = fileInput.files[0].name;
-            fileSize = `${Math.round(fileInput.files[0].size / 1024)} KB`;
+          const file = fileInput?.files[0];
+          if (!file || (scope === 'SPECIFIC_DEPT' && !targetDept.length)) {
+            Toast.error(!file ? 'Choose the document file to store.' : 'Choose at least one department.');
+            return;
           }
-
+          const button = event.currentTarget;
+          button.disabled = true;
           try {
-            documentService.addVaultDocument({
+            const recordId = `doc-${crypto.randomUUID()}`;
+            const storage = await storeDmsFile('documents', recordId, file, { sharingTarget: scope, targetDept });
+            await documentService.addVaultDocument({
               title: title.trim(),
               documentType: type,
-              fileName,
-              fileSize,
+              fileName: file.name,
+              fileSize: `${Math.round(file.size / 1024)} KB`,
               sharingTarget: scope,
               targetDepartmentId: targetDept,
               effectiveDate: effDate,
-              status: 'Executed'
+              status: 'Executed',
+              recordId,
+              ...storage
             });
             Modal.close();
-            Toast.success(`"${title}" added to vault and synced to repository!`);
+            Toast.success(`"${title}" added to the vault.`);
             this.handleRoute();
-          } catch (e) {
-            Toast.error(e.message);
+          } catch (error) {
+            Toast.error(error.message);
+          } finally {
+            button.disabled = false;
           }
         });
-      });
-    }
-  }
-
-  setupAssistantEvents() {
-    const sendBtn = document.getElementById('ai-send-btn');
-    const input = document.getElementById('ai-chat-input');
-    const container = document.getElementById('ai-messages-container');
-    const docSelect = document.getElementById('ai-document-context-select');
-    const clearBtn = document.getElementById('ai-clear-chat-btn');
-
-    let pageConversationHistory = [];
-
-    // Helper for formatting markdown
-    const formatMd = text => {
-      if (!text) return '';
-      return text
-        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-        .replace(/^#### (.*$)/gim, '<div style="font-size: 13px; font-weight: 700; color: #1E293B; margin: 6px 0 2px 0;">$1</div>')
-        .replace(/^### (.*$)/gim, '<div style="font-size: 14px; font-weight: 800; color: #0F172A; margin: 8px 0 4px 0;">$1</div>')
-        .replace(/^## (.*$)/gim, '<div style="font-size: 15px; font-weight: 800; color: #0F172A; margin: 10px 0 6px 0;">$1</div>')
-        .replace(/^# (.*$)/gim, '<div style="font-size: 16px; font-weight: 800; color: #0F172A; margin: 12px 0 6px 0;">$1</div>')
-        .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
-        .replace(/\*(.*?)\*/g, '<em>$1</em>')
-        .replace(/`([^`]+)`/g, '<code style="background: #F1F5F9; padding: 1px 5px; border-radius: 4px; font-family: monospace; font-size: 12px; color: #1E293B;">$1</code>')
-        .replace(/^\s*-\s+(.*$)/gim, '<li style="margin-left: 18px; margin-bottom: 4px;">$1</li>')
-        .replace(/^\s*\*\s+(.*$)/gim, '<li style="margin-left: 18px; margin-bottom: 4px;">$1</li>')
-        .replace(/&gt; (.*$)/gim, '<blockquote style="border-left: 3px solid #3B82F6; background: #EFF6FF; padding: 6px 12px; border-radius: 4px; margin: 6px 0; font-size: 12.5px; color: #1E40AF;">$1</blockquote>')
-        .replace(/\n\n/g, '<div style="height: 8px;"></div>')
-        .replace(/\n/g, '<br/>');
-    };
-
-    // Suggested prompt click handler
-    window.usePageSuggestedPrompt = text => {
-      if (input) {
-        input.value = text;
-        handleSend();
-      }
-    };
-
-    // Clear chat handler
-    if (clearBtn) {
-      clearBtn.addEventListener('click', () => {
-        pageConversationHistory = [];
-        container.innerHTML = `
-          <div style="display: flex; gap: 14px; max-width: 85%;">
-            <div style="width: 36px; height: 36px; border-radius: 8px; background: linear-gradient(135deg, #2563EB, #1D4ED8); color: #FFFFFF; display: flex; align-items: center; justify-content: center; font-size: 18px; flex-shrink: 0;">🤖</div>
-            <div style="background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 12px; padding: 16px;">
-              <div style="font-weight: 600; font-size: 13px; color: #0F172A; margin-bottom: 6px;">Impacteers AI Legal Counsel</div>
-              <div style="font-size: 13.5px; color: #334155; line-height: 1.6;">
-                Chat history cleared. How can I assist with your document review or corporate legal clauses today?
-              </div>
-            </div>
-          </div>
-        `;
-        Toast.info('Chat history cleared.');
-      });
-    }
-
-    const handleSend = async () => {
-      const q = input.value.trim();
-      if (!q) return;
-
-      input.value = '';
-      const selectedDocId = docSelect ? docSelect.value : null;
-
-      // Render user question
-      const userMsg = document.createElement('div');
-      userMsg.style.cssText = 'display: flex; justify-content: flex-end;';
-      userMsg.innerHTML = `
-        <div style="background: #2563EB; color: #fff; padding: 12px 18px; border-radius: 14px; font-size: 13.5px; max-width: 80%; line-height: 1.5; box-shadow: 0 1px 2px rgba(0,0,0,0.05);">
-          ${q.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}
-        </div>
-      `;
-      container.appendChild(userMsg);
-      container.scrollTop = container.scrollHeight;
-
-      // Render typing indicator
-      const typingMsg = document.createElement('div');
-      typingMsg.id = 'page-typing-indicator';
-      typingMsg.style.cssText = 'display: flex; gap: 14px; max-width: 85%;';
-      typingMsg.innerHTML = `
-        <div style="width: 36px; height: 36px; border-radius: 8px; background: #EFF6FF; color: #2563EB; display: flex; align-items: center; justify-content: center; font-size: 18px; flex-shrink: 0;">⏳</div>
-        <div style="background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 12px; padding: 14px; font-size: 13px; color: #64748B; display: flex; align-items: center; gap: 8px;">
-          <span>Analyzing legal knowledge base & policies</span>
-          <span class="typing-dots">...</span>
-        </div>
-      `;
-      container.appendChild(typingMsg);
-      container.scrollTop = container.scrollHeight;
-
-      try {
-        const result = await legalAssistantService.askQuestion({
-          question: q,
-          documentId: selectedDocId,
-          conversationHistory: pageConversationHistory
-        });
-
-        typingMsg.remove();
-        pageConversationHistory.push({ role: 'user', content: q });
-        pageConversationHistory.push({ role: 'assistant', content: result.text });
-
-        const aiMsg = document.createElement('div');
-        aiMsg.style.cssText = 'display: flex; gap: 14px; max-width: 85%;';
-        aiMsg.innerHTML = `
-          <div style="width: 36px; height: 36px; border-radius: 8px; background: linear-gradient(135deg, #2563EB, #1D4ED8); color: #fff; display: flex; align-items: center; justify-content: center; font-size: 18px; flex-shrink: 0;">🤖</div>
-          <div style="background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 12px; padding: 16px; font-size: 13.5px; color: #1E293B; line-height: 1.6; flex: 1;">
-            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px;">
-              <span style="font-weight: 700; font-size: 13px; color: #0F172A;">Impacteers AI Legal Counsel</span>
-              <span style="font-size: 10px; background: #ECFDF5; color: #047857; padding: 1.5px 6px; border-radius: 4px; font-weight: 700;">
-                ${result.model}
-              </span>
-            </div>
-            <div>${formatMd(result.text)}</div>
-            ${result.citations && result.citations.length > 0 ? `
-              <div style="font-size: 11px; color: #64748B; margin-top: 10px; border-top: 1px dashed #CBD5E1; padding-top: 6px;">
-                <strong>Grounded Sources:</strong> ${result.citations.join(', ')}
-              </div>
-            ` : ''}
-          </div>
-        `;
-        container.appendChild(aiMsg);
-      } catch (err) {
-        typingMsg.remove();
-        const errEl = document.createElement('div');
-        errEl.style.cssText = 'display: flex; gap: 14px; max-width: 85%;';
-        errEl.innerHTML = `
-          <div style="width: 36px; height: 36px; border-radius: 8px; background: #FEE2E2; color: #DC2626; display: flex; align-items: center; justify-content: center; font-size: 18px; flex-shrink: 0;">⚠️</div>
-          <div style="background: #FFF1F2; border: 1px solid #FECDD3; border-radius: 12px; padding: 14px; font-size: 13px; color: #BE123C; flex: 1;">
-            <strong>Error:</strong> ${err.message}
-          </div>
-        `;
-        container.appendChild(errEl);
-      }
-
-      container.scrollTop = container.scrollHeight;
-    };
-
-    if (sendBtn) sendBtn.addEventListener('click', handleSend);
-    if (input) {
-      input.addEventListener('keydown', e => {
-        if (e.key === 'Enter') handleSend();
       });
     }
   }

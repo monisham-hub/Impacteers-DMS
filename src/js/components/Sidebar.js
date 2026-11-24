@@ -46,6 +46,8 @@ export function renderSidebar(activeRoute = 'dashboard', isCollapsed = false) {
     ];
   }
 
+  navItems.push({ route: 'assistant', label: 'Legal Assistant', icon: '💬' });
+
   return `
     <aside id="app-sidebar" class="sidebar" style="
       width: ${isCollapsed ? '72px' : '250px'};

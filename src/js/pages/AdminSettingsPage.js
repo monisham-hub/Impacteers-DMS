@@ -49,22 +49,19 @@ export function renderAdminSettingsPage() {
           <div class="enterprise-card-header">
             <div class="enterprise-card-title">
               <span>🤖</span>
-              <span>Impacteers AI Legal Intelligence Engine</span>
+              <span>Legal Assistant</span>
             </div>
-            <span class="badge badge-green">Engine Active</span>
           </div>
           <div style="padding: 20px;">
             <div class="form-group" style="margin-bottom: 16px;">
-              <label class="form-label" style="font-weight: 600; font-size: 13px;">Knowledge Base Scope</label>
+              <label class="form-label" style="font-weight: 600; font-size: 13px;">Available tasks</label>
               <div style="font-size: 13px; color: #334155; line-height: 1.5; background: #F8FAFC; border: 1px solid #E2E8F0; padding: 12px; border-radius: 8px;">
-                ✅ <strong>Articles of Association (AOA)</strong>: General Meeting (21 clear days) & Board Meeting (7 days) notice rules.<br/>
-                ✅ <strong>Contract Standards</strong>: Liability caps (1x-2x), standard Net 30 payment terms, and 30-day termination clauses.<br/>
-                ✅ <strong>Department RAG Indexing</strong>: Active contracts and NDAs indexed across all 11 departments.
+                Look up accessible DMS records. Review and compare selected files or prepare a draft when Gemini access is configured.
               </div>
             </div>
 
             <div class="form-group" style="margin-bottom: 16px;">
-              <label class="form-label" style="font-weight: 600; font-size: 13px;">Active AI Engine Version</label>
+              <label class="form-label" style="font-weight: 600; font-size: 13px;">AI provider</label>
               <input type="text" class="form-input" value="${legalAssistantService.model}" readonly style="background: #F1F5F9; color: #475569; font-weight: 600;" />
             </div>
 

@@ -1,185 +1,180 @@
-/**
- * Impacteers DMS — Enterprise In-House Legal & Document Management System
- * Impacteers Legal AI Intelligence & RAG Knowledge Engine
- */
-
-import { db } from '../db.js';
+import { auth } from '../firebaseConfig.js';
 import { authService } from './authService.js';
 import { documentService } from './documentService.js';
 import { contractService } from './contractService.js';
 import { requestService } from './requestService.js';
+import { getDmsFile, REVIEW_LIMIT } from './dmsFileService.js';
+import { assistantIntent, businessDate, contractResults, daysIn, documentResults, requestResults } from './assistantLookups.js';
+
+const mimeTypes = {
+  pdf: 'application/pdf',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  txt: 'text/plain'
+};
+const versionFields = [
+  ['attachedDocument', 'Original'],
+  ['reviewedDocument', 'Legal-reviewed'],
+  ['finalDocument', 'Final signed']
+];
+
+export const assistantPrompts = [
+  ['Open requests', 'Show my open requests'],
+  ['Contract expiries', 'Which contracts expire in the next 60 days?'],
+  ['Find a template', 'Find the latest approved NDA template'],
+  ['Draft a reminder', 'Draft a contract renewal reminder email']
+];
+
+function requestFileOptions(request) {
+  return versionFields.filter(([field]) => request[field]).map(([field, version]) => ({
+    value: `request:${request.id}:${field}`,
+    label: `${request.requestId} · ${version} · ${request[field].name || 'attachment'}`
+  }));
+}
+
+function requestById(id) {
+  try {
+    return requestService.getRequestById(id);
+  } catch {
+    return null;
+  }
+}
+
+function vaultById(id) {
+  try {
+    return documentService.getDocumentById(id);
+  } catch {
+    return null;
+  }
+}
+
+async function formatFile(file, blob) {
+  const name = file.name || file.fileName || 'Document';
+  const mimeType = mimeTypes[name.split('.').at(-1).toLowerCase()] ||
+    (Object.values(mimeTypes).includes(blob.type) && blob.type);
+  if (!mimeType) throw new Error('Choose a PDF, DOCX or TXT file for review.');
+  if (blob.size > REVIEW_LIMIT) throw new Error('Each file must be 2 MB or smaller.');
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 8192) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  }
+  return { name, data: btoa(binary), mimeType, blob: blob.slice(0, blob.size, mimeType) };
+}
 
 class LegalAssistantService {
-  constructor() {
-    this.model = 'Impacteers Legal AI (Enterprise v2.4)';
-    this.isReady = true;
-  }
+  model = 'Gemini (server configured)';
 
-  getSuggestedPrompts() {
+  getFileOptions(requestId) {
+    const current = requestId ? requestById(requestId) : null;
     return [
-      'What is the notice period for Board Meetings & General Meetings under AOA?',
-      'Summarize standard aggregate liability cap policy for contracts.',
-      'What are the termination rights and cure periods across MSAs?',
-      'What non-disclosure and confidentiality obligations are standard?',
-      'Show me all contracts expiring in the next 60 days.',
-      'What are the standard payment terms and invoice dispute policies?',
-      'What are the non-solicitation rules in our staffing agreements?'
+      ...(current ? requestFileOptions(current) : []),
+      ...documentService.getDocuments().map(doc => ({ value: `vault:${doc.id}`, label: doc.title })),
+      ...requestService.getRequests()
+        .filter(req => req.id !== current?.id && authService.canAccessRequest(req))
+        .flatMap(requestFileOptions)
     ];
   }
 
-  getSafetyDisclaimer() {
-    return 'Impacteers AI Legal Assistant provides corporate legal intelligence. This internal tool assists contract review and does not replace formal legal counsel signature or board execution.';
+  getContract(contractId) {
+    return contractService.getContracts().find(contract => contract.id === contractId);
   }
 
-  getAuthorizedContextDocuments() {
-    try {
-      return documentService.getDocuments() || [];
-    } catch (e) {
-      return [];
+  async openSource(selection, limit) {
+    const [kind, id, field] = selection.split(':');
+    let file;
+    if (kind === 'request' && versionFields.some(([key]) => key === field)) {
+      file = requestById(id)?.[field];
+    } else if (kind === 'vault') {
+      const doc = vaultById(id);
+      if (doc?.storagePath || doc?.dataUrl) {
+        file = { ...doc, name: doc.fileName || doc.title };
+      } else if (doc?.linkedRequestId) {
+        const final = requestById(doc.linkedRequestId)?.finalDocument;
+        if (final && final.name === doc.fileName) file = final;
+      }
     }
+    if (!file) throw new Error('This record has no readable file. Attach a copy to continue.');
+    return { file, blob: await getDmsFile(file, limit) };
   }
 
-  async _getGeminiApiKey() {
-    if (this.apiKey) return this.apiKey;
-    
-    // 1. Try env-config.json (generated during Netlify build)
-    try {
-      const res = await fetch('/env-config.json');
-      if (res.ok) {
-        const data = await res.json();
-        if (data && data.gemini_api_key) {
-          this.apiKey = data.gemini_api_key.trim();
-          return this.apiKey;
+  async askQuestion({ question, mode, selections, uploads, session }) {
+    if (!question.trim()) throw new Error('Enter a question.');
+    if (!authService.isLoggedIn()) throw new Error('Sign in to use the assistant.');
+
+    if (mode === 'lookup' || mode === 'draft') {
+      let intent = mode === 'draft' ? {
+        kind: 'draft',
+        requestDraft: /\b(?:request|intake)\b/i.test(question) && !/\b(?:email|reply|reminder|letter)\b/i.test(question)
+      } : assistantIntent(question);
+      if (mode === 'lookup' && session.lastLookup?.kind === 'contracts' && /^\s*(?:and |what about |how about |which of)/i.test(question)) {
+        const days = daysIn(question);
+        if (/auto.?renew/i.test(question)) {
+          intent = { ...session.lastLookup, ...(days !== undefined && { days }), autoRenewal: true };
+        } else if (days !== undefined) {
+          intent = { ...session.lastLookup, days };
         }
       }
-    } catch (e) {
-      // Fallback
-    }
-
-    // 2. Try local .env file
-    try {
-      const res = await fetch('/.env');
-      if (res.ok) {
-        const text = await res.text();
-        const match = text.match(/gemini_api_key=(.+)/i);
-        if (match && match[1]) {
-          this.apiKey = match[1].trim();
-          return this.apiKey;
-        }
+      if (!intent) {
+        return { text: 'Try “Show my open requests”, “Which contracts expire in the next 60 days?” or “Find the latest approved NDA”. For a clause question, choose Review a file.' };
       }
-    } catch (e) {
-      console.warn('Failed to load API key from .env', e);
+      if (intent.kind === 'draft') {
+        const history = mode === 'lookup' && session.aiContext !== 'draft' ? [] : session.history;
+        if (history !== session.history) session.history = [];
+        return {
+          ...await this.generate({ question, mode: 'draft', history }),
+          aiContext: mode === 'lookup' ? 'draft' : session.aiContext,
+          requestDraft: intent.requestDraft || (history.length > 0 && session.requestDraft)
+        };
+      }
+      if (intent.kind === 'requests') {
+        const detail = intent.detail ? requestById(intent.detail) || requestService.getRequests().find(
+          record => record.requestId?.toLowerCase() === intent.detail && authService.canAccessRequest(record)
+        ) : null;
+        const records = intent.detail ? (detail ? [detail] : []) :
+          requestService.getRequests({ myRequestsOnly: intent.mine }).filter(record => authService.canAccessRequest(record));
+        return { ...requestResults(records, intent, businessDate()), lookup: intent };
+      }
+      if (intent.kind === 'contracts') {
+        const records = contractService.getContracts();
+        if (intent.autoRenewal && !records.some(record => typeof record.autoRenewal === 'boolean')) {
+          return { text: 'The contract register does not record whether these agreements renew automatically. Review the renewal clause in the signed agreement.', lookup: intent };
+        }
+        return { ...contractResults(records.filter(record => !intent.autoRenewal || record.autoRenewal === true), intent, businessDate()), lookup: intent };
+      }
+      return { ...documentResults(documentService.getDocuments(), intent), lookup: intent };
     }
 
-    throw new Error('Gemini API key not found. Please add gemini_api_key in Netlify environment variables or your .env file.');
+    const count = mode === 'compare' ? 2 : 1;
+    const inputs = Array.from({ length: count }, (_, i) => uploads[i] || selections[i]);
+    if (inputs.some(input => !input)) throw new Error(count === 2 ? 'Choose two different files to compare.' : 'Choose a stored document or attach a copy to review.');
+    if (count === 2 && inputs[0] === inputs[1]) throw new Error('Choose two different files to compare.');
+    const files = await Promise.all(inputs.map(async input => {
+      if (typeof input !== 'string') return formatFile(input, input);
+      const { file, blob } = await this.openSource(input, REVIEW_LIMIT);
+      return formatFile(file, blob);
+    }));
+    if (count === 2 && files[0].data === files[1].data) {
+      throw new Error('The two selected files contain the same bytes. Choose a different version to compare.');
+    }
+    return {
+      ...await this.generate({ question, mode, history: session.history, files }),
+      sources: files.map(({ name, blob, mimeType }) => ({ name, blob, mimeType }))
+    };
   }
 
-  /**
-   * Process a question using the in-house Legal AI & RAG Engine (Powered by Gemini)
-   */
-  async askQuestion({ question, documentId = null, conversationHistory = [] }) {
-    if (!question || !question.trim()) {
-      throw new Error('Question cannot be empty.');
-    }
-
-    const apiKey = await this._getGeminiApiKey();
-    const user = authService.getCurrentUser() || { name: 'Counsel', roleLabel: 'Legal User' };
-    
-    let docsContext = '';
-    let citations = [];
-    let parts = [];
-
-    if (documentId && documentId.startsWith('REQ_')) {
-      const reqId = documentId.replace('REQ_', '');
-      try {
-        const req = requestService.getRequestById(reqId);
-        if (req) {
-          let targetDoc = null;
-          let docType = '';
-
-          if (req.finalDocument && req.finalDocument.dataUrl) {
-            targetDoc = req.finalDocument;
-            docType = 'Final Signed Document';
-          } else if (req.reviewedDocument && req.reviewedDocument.dataUrl) {
-            targetDoc = req.reviewedDocument;
-            docType = 'Legal Reviewed Document';
-          } else if (req.attachedDocument && req.attachedDocument.dataUrl) {
-            targetDoc = req.attachedDocument;
-            docType = 'Attached Document';
-          }
-
-          if (targetDoc) {
-            const matches = targetDoc.dataUrl.match(/^data:(.+);base64,(.+)$/);
-            if (matches && matches.length === 3) {
-              parts.push({
-                inlineData: {
-                  mimeType: matches[1],
-                  data: matches[2]
-                }
-              });
-              citations.push(`${docType}: ${targetDoc.name}`);
-            }
-          }
-        }
-      } catch (e) {
-        // Access denied or not found
-      }
-    } else if (documentId) {
-      const targetDoc = documentService.getDocumentById(documentId);
-      if (targetDoc) {
-        docsContext = `Document Title: ${targetDoc.title}\nContent: ${targetDoc.simulatedText || 'No detailed content available.'}\n\n`;
-        citations.push(targetDoc.title);
-      }
-    } else {
-      const allDocs = this.getAuthorizedContextDocuments();
-      allDocs.forEach(doc => {
-        docsContext += `Document Title: ${doc.title}\nContent: ${doc.simulatedText || 'No detailed content available.'}\n\n`;
-        citations.push(doc.title);
-      });
-    }
-
-    const promptText = `
-You are the Impacteers Legal AI Assistant. Answer the user's question using ONLY the context provided below or the attached document. 
-If the answer cannot be found in the context or the attached document, state that you do not have enough information.
-Format your response using Markdown (bullet points, bold text).
-
-Context Documents:
-${docsContext || 'None provided in text context.'}
-
-User Question: ${question}
-`;
-
-    // Add text prompt as the first part
-    parts.unshift({ text: promptText });
-
-    const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`, {
+  async generate({ question, mode, history, files = [] }) {
+    if (!auth.currentUser) throw new Error('Sign in again to use AI review and drafting.');
+    const token = await auth.currentUser.getIdToken();
+    const response = await fetch('/api/assistant', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json'
-      },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
       body: JSON.stringify({
-        contents: [{ parts: parts }]
+        question, mode, history: history.slice(-8), files: files.map(({ mimeType, data }) => ({ mimeType, data }))
       })
     });
-
-    if (!response.ok) {
-      throw new Error('Failed to communicate with Gemini API.');
-    }
-
-    const data = await response.json();
-    let responseText = data.candidates?.[0]?.content?.parts?.[0]?.text || 'No response generated.';
-
-    return {
-      id: `impacteers-ai-${Date.now()}`,
-      role: 'assistant',
-      text: responseText,
-      citations: citations.slice(0, 5), // Keep citations limited
-      model: this.model + ' (Gemini 3.6 Flash)',
-      provider: 'impacteers-ai',
-      timestamp: new Date().toISOString(),
-      disclaimer: this.getSafetyDisclaimer(),
-      isLiveAI: true
-    };
+    const result = await response.json().catch(() => null);
+    if (!response.ok || !result) throw new Error(result?.error || 'The assistant server is unavailable.');
+    return result;
   }
 }
 

@@ -293,7 +293,7 @@ export function renderDashboardPage() {
                 <h4 style="color: #FFFFFF; font-size: 15px; font-weight: 700;">Legal AI Assistant</h4>
               </div>
               <p style="font-size: 12px; color: #94A3B8; margin-bottom: 14px; line-height: 1.4;">
-                Search clause obligations, summarize draft agreements, or check liability limits across authorized documents.
+                Look up legal requests, find documents, and review selected files.
               </p>
               <button class="btn btn-sm" style="background: #2563EB; color: #FFFFFF; width: 100%; font-weight: 600;" onclick="window.location.hash='#/assistant'">
                 Launch Legal Assistant →

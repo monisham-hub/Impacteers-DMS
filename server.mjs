@@ -2,11 +2,19 @@ import http from 'http';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { Readable } from 'node:stream';
+import { loadEnvFile } from 'node:process';
+import { handleAssistant } from './api/assistant.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const PORT = 8080;
+try {
+  loadEnvFile(path.join(__dirname, '.env'));
+} catch (error) {
+  if (error.code !== 'ENOENT') throw error;
+}
+const PORT = Number(process.env.PORT || 8080);
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -27,48 +35,46 @@ const MIME_TYPES = {
   '.ttf': 'font/ttf'
 };
 
-const server = http.createServer((req, res) => {
-  // CORS & caching headers
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With');
-  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
-
-  if (req.method === 'OPTIONS') {
-    res.writeHead(200);
-    res.end();
+const server = http.createServer(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  let pathname;
+  try {
+    pathname = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
+  } catch {
+    res.writeHead(400).end('Invalid URL');
     return;
   }
 
-  const parsedUrl = new URL(req.url, `http://${req.headers.host}`);
-  let pathname = decodeURIComponent(parsedUrl.pathname);
-
-  if (pathname === '/' || pathname === '') {
-    pathname = '/index.html';
-  }
-
-  let filePath = path.normalize(path.join(__dirname, pathname));
-
-  // Prevent path traversal outside __dirname
-  if (!filePath.startsWith(__dirname)) {
-    res.writeHead(403);
-    res.end('Forbidden');
+  if (pathname === '/api/assistant') {
+    const method = req.method === 'POST' ? 'POST' : 'GET';
+    const request = new Request('http://localhost/api/assistant', {
+      method,
+      headers: req.headers,
+      ...(method === 'POST' ? { body: Readable.toWeb(req), duplex: 'half' } : {})
+    });
+    const response = await handleAssistant(request);
+    res.writeHead(response.status, Object.fromEntries(response.headers));
+    res.end(await response.text());
     return;
   }
+
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    res.writeHead(405).end();
+    return;
+  }
+
+  if (pathname === '/') pathname = '/index.html';
+  const isPublic = pathname === '/index.html' || /^(?:\/assets\/|\/src\/(?:css|js)\/)/.test(pathname);
+  if (!isPublic || pathname.split('/').some(part => part.startsWith('.')) ||
+      pathname.endsWith('.bak') || pathname.includes('\\') || pathname.includes('\0')) {
+    res.writeHead(404).end('Not Found');
+    return;
+  }
+  const filePath = path.join(__dirname, pathname);
 
   fs.stat(filePath, (err, stats) => {
     if (err || !stats.isFile()) {
-      // Fallback to index.html for SPA hash/route navigation
-      const indexPath = path.join(__dirname, 'index.html');
-      fs.readFile(indexPath, (readErr, content) => {
-        if (readErr) {
-          res.writeHead(404, { 'Content-Type': 'text/plain' });
-          res.end('Not Found');
-        } else {
-          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-          res.end(content);
-        }
-      });
+      res.writeHead(404).end('Not Found');
       return;
     }
 
@@ -87,6 +93,6 @@ const server = http.createServer((req, res) => {
   });
 });
 
-server.listen(PORT, '0.0.0.0', () => {
+server.listen(PORT, process.env.HOST || '127.0.0.1', () => {
   console.log(`🚀 Impacteers DMS server running at: http://localhost:${PORT}/`);
 });

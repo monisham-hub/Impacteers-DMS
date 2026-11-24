@@ -161,7 +161,7 @@ export function renderDepartmentDocRows(docs) {
         </td>
         <td style="padding: 12px 16px; vertical-align: middle; text-align: right; white-space: nowrap;">
           <div style="display: flex; gap: 6px; justify-content: flex-end; align-items: center;">
-            <button class="btn btn-secondary btn-sm" style="padding: 3px 8px; font-size: 11px; font-weight: 600;" onclick="window.downloadDocumentFile('${fileName}', '${doc.title.replace(/'/g, "\\'")}')">
+            <button class="btn btn-secondary btn-sm" style="padding: 3px 8px; font-size: 11px; font-weight: 600;" onclick="window.downloadVaultFileById('${encodeURIComponent(doc.id)}')">
               📥 Download
             </button>
             ${

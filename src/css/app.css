@@ -1044,3 +1044,130 @@ div:has(> iframe[src*="netlify"]) {
   left: -9999px !important;
   z-index: -999 !important;
 }
+
+.legal-chat {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  gap: 10px;
+  padding: 16px;
+}
+
+.legal-chat-page {
+  display: flex;
+  min-height: 530px;
+  height: min(75vh, 760px);
+}
+
+.legal-chat-toolbar, .legal-chat-form, .legal-chat-file {
+  display: flex;
+  align-items: end;
+  gap: 10px;
+}
+
+.legal-chat-toolbar label, .legal-chat-file label, .legal-chat-form input {
+  flex: 1;
+  min-width: 0;
+}
+
+.legal-chat label, .legal-chat small {
+  font-size: 12px;
+  color: #475569;
+}
+
+.legal-chat-files, .legal-chat-prompts {
+  display: grid;
+  gap: 8px;
+}
+
+.legal-chat [hidden] {
+  display: none;
+}
+
+.legal-chat-prompts {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.legal-chat-messages {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  flex: 1;
+  overflow: auto;
+  min-height: 60px;
+  padding: 4px;
+}
+
+.legal-chat-message {
+  background: #f1f5f9;
+  color: #0f172a;
+  border-radius: 10px;
+  padding: 10px 12px;
+  max-width: 92%;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.legal-chat-message > strong {
+  display: block;
+  margin-bottom: 5px;
+}
+
+.legal-chat-text {
+  white-space: pre-wrap;
+  line-height: 1.55;
+}
+
+.legal-chat-user {
+  background: #1d4ed8;
+  color: white;
+  align-self: flex-end;
+}
+
+.legal-chat-error {
+  background: #fff1f2;
+  color: #9f1239;
+}
+
+.legal-chat-intro {
+  color: #475569;
+  font-size: 13px;
+}
+
+.legal-chat-results {
+  margin: 8px 0;
+  padding-left: 20px;
+}
+
+.legal-chat-results li {
+  margin-bottom: 6px;
+}
+
+.legal-chat-results blockquote {
+  margin: 4px 0;
+  border-inline-start: 2px solid #94a3b8;
+  padding-inline-start: 8px;
+}
+
+.legal-chat-message .btn {
+  margin: 8px 8px 0 0;
+}
+
+.floating-assistant-card .legal-chat {
+  padding: 10px;
+}
+
+.floating-assistant-card:has(.legal-chat-files:not([hidden])) {
+  height: min(650px, calc(100dvh - 94px));
+}
+
+@media (max-width: 480px) {
+  .legal-chat-file {
+    flex-wrap: wrap;
+  }
+  .legal-chat-file label {
+    flex-basis: 100%;
+  }
+}

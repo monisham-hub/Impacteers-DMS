@@ -1,0 +1,69 @@
+// Merge this match and its helper functions into the project's Cloud Storage rules.
+// Preserve the project's rules for other storage paths.
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function signedIn() {
+      return request.auth != null;
+    }
+    function role() {
+      return request.auth.token.get('dmsRole', '');
+    }
+    function legal() {
+      return role() in ['LEGAL_ADMIN', 'LEGAL_MANAGER'];
+    }
+    function executive() {
+      return legal() || role() == 'CHAIRMAN';
+    }
+    function department() {
+      return request.auth.token.get('dmsDepartment', '');
+    }
+    function upload(owner) {
+      return signedIn() && request.auth.uid == owner &&
+        request.resource.size > 0 && request.resource.size <= 25000000;
+    }
+    function requestFileMatches(file, path) {
+      return file is map && file.get('storagePath', '') == path;
+    }
+    function requestUploadAllowed(recordId, owner) {
+      let metadata = request.resource.metadata;
+      return upload(owner) &&
+        ((metadata.get('requestorUid', '') == owner &&
+          (department() == metadata.get('departmentId', '') || metadata.get('departmentId', '') == '')) ||
+          (executive() && role() != 'CHAIRMAN') ||
+          (firestore.exists(/databases/(default)/documents/requests/$(recordId)) &&
+           department() != '' && department() == metadata.get('departmentId', '') &&
+           department() == firestore.get(/databases/(default)/documents/requests/$(recordId)).data.departmentId));
+    }
+    function requestFileReadable(record, owner, path) {
+      return (requestFileMatches(record.get('attachedDocument', null), path) ||
+              requestFileMatches(record.get('reviewedDocument', null), path) ||
+              requestFileMatches(record.get('finalDocument', null), path)) &&
+        (request.auth.uid == owner || (request.auth.uid == record.get('requestorUid', '') && request.auth.uid == resource.metadata.get('requestorUid', '')) ||
+          executive() || (department() != '' && department() == record.get('departmentId', '') &&
+            department() == resource.metadata.get('departmentId', '')));
+    }
+    function vaultFileReadable(record, path) {
+      return record.get('storagePath', '') == path && !record.get('isArchived', false) &&
+        (executive() || (!record.get('isPrivilegedOnly', false) && department() != '' &&
+          (resource.metadata.get('scope', '') == 'ALL_DEPTS' ||
+            (resource.metadata.get('scope', '') == 'SPECIFIC_DEPT' &&
+              department() in resource.metadata.get('departments', '').split(','))) &&
+          (record.get('departmentId', '') in ['ALL', department()] ||
+            (record.get('sharedWithDeptIds', null) is list && department() in record.sharedWithDeptIds))));
+    }
+
+    match /dms-files/requests/{recordId}/{owner}/{fileId} {
+      allow create: if requestUploadAllowed(recordId, owner);
+      allow get: if signedIn() && requestFileReadable(
+        firestore.get(/databases/(default)/documents/requests/$(recordId)).data,
+        owner, 'dms-files/requests/' + recordId + '/' + owner + '/' + fileId);
+    }
+    match /dms-files/documents/{recordId}/{owner}/{fileId} {
+      allow create: if upload(owner) && legal();
+      allow get: if signedIn() && vaultFileReadable(
+        firestore.get(/databases/(default)/documents/documents/$(recordId)).data,
+        'dms-files/documents/' + recordId + '/' + owner + '/' + fileId);
+    }
+  }
+}

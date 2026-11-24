@@ -5,7 +5,7 @@
 
 import { DEPARTMENTS, DEMO_USERS, REQUEST_TYPES, USER_ROLES } from './constants.js';
 import { dbFirestore } from './firebaseConfig.js';
-import { collection, doc, setDoc, getDocs, deleteDoc, onSnapshot } from 'firebase/firestore';
+import { collection, doc, setDoc, getDocs, deleteDoc, onSnapshot, writeBatch } from 'firebase/firestore';
 
 const DB_STORAGE_KEY = 'IMPACTEERS_DMS_STORE_V6_LIVE';
 
@@ -49,29 +49,37 @@ export class LegalDatabase {
     }
   }
 
+  prepareForFirestore(documentData) {
+    const data = JSON.parse(JSON.stringify(documentData));
+    delete data.dataUrl;
+    for (const field of ['attachedDocument', 'reviewedDocument', 'finalDocument']) {
+      if (data[field]) delete data[field].dataUrl;
+    }
+    return data;
+  }
+
   async syncToFirestore(collectionName, docId, documentData) {
     try {
       if (!dbFirestore) return;
-      
-      const safeData = JSON.parse(JSON.stringify(documentData));
-      
-      if (safeData.attachedDocument && safeData.attachedDocument.dataUrl) {
-        delete safeData.attachedDocument.dataUrl;
-      }
-      if (safeData.reviewedDocument && safeData.reviewedDocument.dataUrl) {
-        delete safeData.reviewedDocument.dataUrl;
-      }
-      if (safeData.finalDocument && safeData.finalDocument.dataUrl) {
-        delete safeData.finalDocument.dataUrl;
-      }
-      if (safeData.dataUrl) {
-        delete safeData.dataUrl;
-      }
-
-      await setDoc(doc(dbFirestore, collectionName, docId), safeData);
+      await setDoc(doc(dbFirestore, collectionName, docId), this.prepareForFirestore(documentData));
       console.log(`Synced ${docId} to Firestore collection ${collectionName}`);
     } catch (e) {
       console.warn('Failed to sync to Firestore:', e.message);
+    }
+  }
+
+  async commitFileRecords(records) {
+    try {
+      const batch = writeBatch(dbFirestore);
+      for (const { collectionName, data, update } of records) {
+        const reference = doc(dbFirestore, collectionName, data.id);
+        const write = this.prepareForFirestore(data);
+        if (update) batch.update(reference, write);
+        else batch.set(reference, write);
+      }
+      await batch.commit();
+    } catch {
+      throw new Error('The file was uploaded, but its DMS record could not be saved. Check your access and try again.');
     }
   }
 

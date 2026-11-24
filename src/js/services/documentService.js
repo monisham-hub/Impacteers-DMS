@@ -260,7 +260,7 @@ class DocumentService {
   /**
    * Add Document to Central Vault with Department Sharing Permissions (Monisha)
    */
-  addVaultDocument({
+  async addVaultDocument({
     title,
     documentType,
     fileName,
@@ -269,7 +269,11 @@ class DocumentService {
     targetDepartmentId = null,
     effectiveDate = null,
     status = 'Executed',
-    remarks = ''
+    remarks = '',
+    recordId = null,
+    storagePath = null,
+    mimeType = null,
+    byteLength = null
   }) {
     const user = authService.getCurrentUser();
     if (!authService.isLegalManager()) {
@@ -304,7 +308,7 @@ class DocumentService {
       deptName = 'Confidential Legal Vault';
     }
 
-    const docId = `doc-${Date.now()}`;
+    const docId = recordId || `doc-${crypto.randomUUID()}`;
     const newDoc = {
       id: docId,
       title: title.trim(),
@@ -314,6 +318,7 @@ class DocumentService {
       departmentName: deptName,
       status: status || 'Executed',
       fileName: fileName.trim(),
+      ...(storagePath ? { storagePath, mimeType, byteLength } : {}),
       fileSize: fileSize || '2.0 MB',
       uploadedBy: user.name,
       uploadedAt: new Date().toISOString(),
@@ -327,8 +332,12 @@ class DocumentService {
       simulatedText: `This is a central vault document named ${title.trim()}. It is a ${documentType} applicable to ${deptName}. Status is ${status || 'Executed'}. Remarks: ${remarks ? remarks.trim() : 'None'}. This document is considered authoritative.`
     };
 
-    db.data.documents.unshift(newDoc);
+    if (storagePath) {
+      await db.commitFileRecords([{ collectionName: 'documents', data: newDoc }]);
+    }
+    if (!db.data.documents.some(document => document.id === newDoc.id)) db.data.documents.unshift(newDoc);
     db.saveToStorage();
+    if (!storagePath) db.syncToFirestore('documents', newDoc.id, newDoc);
 
     auditService.log({
       actorName: user.name,

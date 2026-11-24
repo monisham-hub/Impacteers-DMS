@@ -8,6 +8,8 @@ import { authService } from './authService.js';
 import { auditService } from './auditService.js';
 import { notificationService } from './notificationService.js';
 
+import { businessDate, addCalendarDays } from './assistantLookups.js';
+
 class ContractService {
   /**
    * Get all contracts with RBAC filtering and dynamic expiry computation
@@ -19,28 +21,19 @@ class ContractService {
     expiringWithinDays = null
   } = {}) {
     const user = authService.getCurrentUser();
-    const contractsList = Array.isArray(db.data.contracts) ? db.data.contracts : (db.data.contracts = []);
-    let contracts = [...contractsList].filter(c => !c.isArchived);
-
-    // Dynamic expiry status evaluation against current date
-    const now = new Date('2026-08-27T00:00:00.000Z'); // Consistent base date
-
-    contracts.forEach(contract => {
-      if (contract.status !== 'TERMINATED' && contract.status !== 'RENEWED') {
-        const expDate = new Date(contract.expiryDate);
-        const diffDays = Math.ceil((expDate - now) / (1000 * 60 * 60 * 24));
-        if (diffDays < 0) {
-          contract.status = 'EXPIRED';
-        } else if (diffDays <= 30) {
-          contract.status = 'EXPIRING_SOON';
-        }
-      }
-    });
-
-    // RBAC FILTERING
-    if (!authService.isLegalTeam()) {
-      contracts = contracts.filter(c => c.departmentId === user.departmentId);
-    }
+    if (!user) return [];
+    const today = businessDate();
+    const contractsList = Array.isArray(db.data.contracts) ? db.data.contracts : [];
+    let contracts = contractsList
+      .filter(contract => !contract.isArchived)
+      .filter(contract => authService.isLegalTeam() || (user.departmentId && contract.departmentId === user.departmentId))
+      .map(contract => {
+        const expiry = addCalendarDays(contract.expiryDate, 0);
+        if (!expiry || ['TERMINATED', 'RENEWED'].includes(contract.status)) return contract;
+        if (expiry < today) return { ...contract, status: 'EXPIRED' };
+        if (expiry <= addCalendarDays(today, 30)) return { ...contract, status: 'EXPIRING_SOON' };
+        return ['EXPIRED', 'EXPIRING_SOON'].includes(contract.status) ? { ...contract, status: 'ACTIVE' } : contract;
+      });
 
     if (status) {
       contracts = contracts.filter(c => c.status === status);
@@ -49,20 +42,20 @@ class ContractService {
       contracts = contracts.filter(c => c.departmentId === departmentId);
     }
     if (expiringWithinDays !== null) {
-      contracts = contracts.filter(c => {
-        const expDate = new Date(c.expiryDate);
-        const diffDays = Math.ceil((expDate - now) / (1000 * 60 * 60 * 24));
-        return diffDays >= 0 && diffDays <= expiringWithinDays;
+      const latest = addCalendarDays(today, expiringWithinDays);
+      contracts = contracts.filter(contract => {
+        const expiry = addCalendarDays(contract.expiryDate, 0);
+        return expiry && latest && expiry >= today && expiry <= latest && !['RENEWED', 'TERMINATED'].includes(contract.status);
       });
     }
     if (search) {
       const q = search.toLowerCase();
       contracts = contracts.filter(
         c =>
-          c.contractId.toLowerCase().includes(q) ||
-          c.name.toLowerCase().includes(q) ||
-          c.counterparty.toLowerCase().includes(q) ||
-          c.departmentName.toLowerCase().includes(q)
+          (c.contractId || '').toLowerCase().includes(q) ||
+          (c.name || '').toLowerCase().includes(q) ||
+          (c.counterparty || '').toLowerCase().includes(q) ||
+          (c.departmentName || '').toLowerCase().includes(q)
       );
     }
 
