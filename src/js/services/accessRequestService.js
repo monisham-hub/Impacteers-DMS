@@ -89,7 +89,6 @@ class AccessRequestService {
 
     db.data.access_requests.unshift(newRequest);
     db.saveToStorage();
-    db.syncToFirestore('access_requests', newRequest.id, newRequest);
 
     auditService.log({
       action: 'REQUEST_LOGIN_ACCESS',
@@ -165,7 +164,6 @@ class AccessRequestService {
 
     db.data.access_requests.unshift(newRequest);
     db.saveToStorage();
-    db.syncToFirestore('access_requests', newRequest.id, newRequest);
 
     auditService.log({
       action: 'REQUEST_DATABASE_ACCESS',
@@ -255,7 +253,6 @@ class AccessRequestService {
 
     db.data.access_requests.unshift(newRequest);
     db.saveToStorage();
-    db.syncToFirestore('access_requests', newRequest.id, newRequest);
 
     auditService.log({
       action: 'REQUEST_DOCUMENT_DOWNLOAD',
@@ -396,11 +393,9 @@ class AccessRequestService {
         }
       }
 
-      db.syncToFirestore('users', targetUser.id, targetUser);
     }
 
     db.saveToStorage();
-    db.syncToFirestore('access_requests', request.id, request);
 
     auditService.log({
       action: 'APPROVE_ACCESS_REQUEST',
@@ -452,11 +447,9 @@ class AccessRequestService {
       targetUser.approvalStatus = ACCESS_STATUSES.DENIED;
       targetUser.loginApproved = false;
       targetUser.denialReason = request.denialReason;
-      db.syncToFirestore('users', targetUser.id, targetUser);
     }
 
     db.saveToStorage();
-    db.syncToFirestore('access_requests', request.id, request);
 
     auditService.log({
       action: 'DENY_ACCESS_REQUEST',

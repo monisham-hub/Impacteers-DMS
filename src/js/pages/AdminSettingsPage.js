@@ -36,9 +36,7 @@ export function renderAdminSettingsPage() {
           </div>
         </div>
         <div>
-          <button class="btn btn-secondary btn-sm" id="reset-database-btn" style="color: #DC2626;">
-            <span>🔄 Reset to Fresh Seed State</span>
-          </button>
+
         </div>
       </div>
 

@@ -94,7 +94,9 @@ function sourceLink(source, citation) {
 
 function renderMessage(message) {
   const bubble = element('article', '', `legal-chat-message legal-chat-${message.role}`);
-  bubble.append(element('strong', ({ user: 'You', error: 'Couldn’t complete the task', assistant: message.model || 'DMS Assistant' })[message.role]));
+  const hasSources = Boolean(message.sources?.length);
+  const label = { user: 'You', error: 'Couldn’t complete the task', assistant: 'DMS Assistant' }[message.role];
+  if (!hasSources) bubble.append(element('strong', label));
   bubble.append(element('div', message.text, 'legal-chat-text'));
   if (message.records?.length) {
     const list = element('ul', '', 'legal-chat-results');
@@ -107,18 +109,21 @@ function renderMessage(message) {
     }
     bubble.append(list);
   }
-  if (message.sources?.length) {
+  let sourceDetails;
+  if (hasSources) {
+    sourceDetails = element('details', '', 'legal-chat-sources');
+    sourceDetails.append(element('summary', message.citations?.length ? 'Sources' : 'Files reviewed'));
     const list = element('ul', '', 'legal-chat-results');
     const citations = message.citations?.length ? message.citations : message.sources.map((_, i) => ({ source: i + 1 }));
-    bubble.append(element('strong', message.citations?.length ? 'Supporting excerpts' : 'Files reviewed'));
-    if (!message.citations?.length) bubble.append(element('small', 'No supporting excerpt was returned. Check the source before relying on this answer.'));
+    if (!message.citations?.length) sourceDetails.append(element('small', 'No supporting excerpt was returned. Check the source before relying on this answer.'));
     for (const citation of citations) {
       const item = element('li');
       item.append(sourceLink(message.sources[citation.source - 1], citation));
       if (citation.quote) item.append(element('blockquote', citation.quote));
       list.append(item);
     }
-    bubble.append(list);
+    sourceDetails.append(list);
+    bubble.append(sourceDetails);
   }
   if (message.model) {
     const copy = element('button', 'Copy response', 'btn btn-secondary btn-sm');
@@ -131,7 +136,8 @@ function renderMessage(message) {
         copy.textContent = 'Select the response to copy it';
       }
     });
-    bubble.append(copy);
+    if (sourceDetails) sourceDetails.append(copy);
+    else bubble.append(copy);
   }
   if (message.requestDraft && authService.canMutate()) {
     const link = element('a', 'Review in request form', 'btn btn-secondary btn-sm');

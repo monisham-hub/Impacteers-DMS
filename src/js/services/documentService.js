@@ -129,7 +129,6 @@ class DocumentService {
 
     db.data.documents.unshift(newDoc);
     db.saveToStorage();
-    db.syncToFirestore('documents', newDocId, newDoc);
 
     auditService.log({
       action: 'UPLOAD_DOCUMENT',
@@ -181,7 +180,6 @@ class DocumentService {
     doc.updatedAt = new Date().toISOString();
 
     db.saveToStorage();
-    db.syncToFirestore('documents', doc.id, doc);
 
     auditService.log({
       action: 'UPLOAD_DOCUMENT_VERSION',
@@ -337,13 +335,14 @@ class DocumentService {
     }
     if (!db.data.documents.some(document => document.id === newDoc.id)) db.data.documents.unshift(newDoc);
     db.saveToStorage();
-    if (!storagePath) db.syncToFirestore('documents', newDoc.id, newDoc);
 
     auditService.log({
       actorName: user.name,
       actorRole: user.roleLabel,
       action: 'VAULT_ADD_DOCUMENT',
-      target: `${title} -> ${deptName}`
+      objectType: 'DOCUMENT',
+      objectId: newDoc.id,
+      newValue: { title, sharingTarget }
     });
 
     window.dispatchEvent(new CustomEvent('document:created', { detail: newDoc }));
@@ -364,7 +363,6 @@ class DocumentService {
     const doc = db.data.documents[index];
     db.data.documents.splice(index, 1);
     db.saveToStorage();
-    db.deleteFromFirestore('documents', docId);
 
     auditService.log({
       actorName: user.name,
@@ -390,7 +388,6 @@ class DocumentService {
     const oldDocs = [...db.data.documents];
     db.data.documents = [];
     db.saveToStorage();
-    oldDocs.forEach(d => db.deleteFromFirestore('documents', d.id));
 
     auditService.log({
       actorName: user.name,

@@ -4,7 +4,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { Readable } from 'node:stream';
 import { loadEnvFile } from 'node:process';
-import { handleAssistant } from './api/assistant.mjs';
+import { handleDms } from './api/dms.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -45,16 +45,22 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  if (pathname === '/api/assistant') {
-    const method = req.method === 'POST' ? 'POST' : 'GET';
-    const request = new Request('http://localhost/api/assistant', {
-      method,
-      headers: req.headers,
-      ...(method === 'POST' ? { body: Readable.toWeb(req), duplex: 'half' } : {})
-    });
-    const response = await handleAssistant(request);
-    res.writeHead(response.status, Object.fromEntries(response.headers));
-    res.end(await response.text());
+  if (pathname.startsWith('/api/')) {
+    try {
+      const method = req.method === 'POST' ? 'POST' : 'GET';
+      const protocol = process.env.DMS_HTTPS === 'true' ? 'https' : 'http';
+      const origin = protocol + '://' + (req.headers.host || 'localhost');
+      const request = new Request(new URL(req.url, origin), {
+        method,
+        headers: req.headers,
+        ...(method === 'POST' ? { body: Readable.toWeb(req), duplex: 'half' } : {})
+      });
+      const response = await handleDms(request, { remoteAddress: req.socket.remoteAddress });
+      res.writeHead(response.status, Object.fromEntries(response.headers));
+      res.end(Buffer.from(await response.arrayBuffer()));
+    } catch {
+      res.writeHead(400, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: 'Invalid API request.' }));
+    }
     return;
   }
 

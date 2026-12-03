@@ -89,38 +89,34 @@ legal-management-system/
 
 ---
 
-## 🚀 Quick Start & Local Execution
+## Run the DMS with PostgreSQL
 
-Run with Node.js 22 or newer.
+Use Node.js 22 or newer on a machine that can reach the private PostgreSQL server. Connect to the company network or VPN if needed.
+
+Set the following in the local server `.env` file.
+
+- `DATABASE_URL` is the PostgreSQL connection string.
+- `DMS_ADMIN_EMAIL` is the first Legal Manager's exact sign-in email.
+- `DMS_ADMIN_PASSWORD` is the initial DMS password, between 12 and 256 characters. It is used by `db:init` and can be removed from `.env` after initialization.
+- `GEMINI_API_KEY` enables AI review, comparison, and drafting. `GEMINI_MODEL` is optional and defaults to `gemini-3.5-flash-lite`. A configured model that times out or returns a temporary service error falls back to Flash-Lite.
 
 ```bash
+npm ci
+npm run db:init
 npm run dev
 ```
 
-Open `http://localhost:8080/#/assistant` and sign in. The same assistant is available from the sidebar and the floating chat.
+Run `db:init` once for a fresh database. It creates the `impacteers_app` schema and the first Legal Manager account. Rerunning preserves the existing password. The older `public` tables stay intact. Existing Firebase accounts, documents, and records require a separate import when needed.
 
-### Legal Assistant setup
+Open `http://localhost:8080/` and sign in with the PostgreSQL DMS account. Other users can request access on the sign-in page and must be approved by Legal before signing in. The server enforces department access and stores uploaded file bytes in PostgreSQL.
 
-- **Record lookups** use the DMS request, contract, and vault lists. Try “Show my overdue requests,” “Which contracts expire in the next 60 days?” or “Find the latest approved NDA.”
-- **AI review, comparison, and drafting** use `/api/assistant`. Set `GEMINI_API_KEY` and `FIREBASE_WEB_API_KEY` in a local `.env` file or in the Netlify Functions environment. The Firebase key is the public web API key for the same project as the app. `FIREBASE_PROJECT_ID` defaults to `impacteers-dms`, and `GEMINI_MODEL` defaults to `gemini-3.8-flash`. Rotate any Gemini key previously published in `env-config.json`.
-- **Firebase access** uses administrator-assigned [custom claims](https://firebase.google.com/docs/auth/admin/custom-claims). Set `dmsChat: true` for approved AI users. For stored-file access, set `dmsDepartment` to the account's DMS department ID and use `dmsRole` for trusted Legal or Chairman roles. Preserve other custom claims when assigning these. Users should sign out and back in after changes.
-- **Stored documents** require the rules in [firebase/assistant-storage.rules](firebase/assistant-storage.rules) to be merged into the bucket rules before rollout. Preserve rules for other paths and ensure no broader rule grants access to `dms-files/`. Enable the cross-service Firestore check when Firebase prompts for it, and configure [Storage CORS](https://firebase.google.com/docs/storage/web/download-files#cors_configuration) for your app origins. Verify the Firestore rules for request and vault records before rollout, including access from a different department.
-- **File formats** for Gemini review are PDF, DOCX, and UTF-8 TXT, up to 2 MB per file. Pick one file to ask questions, or two to compare versions. If an older document record has no stored file, attach an original copy in chat. Selected file contents go to Gemini when sent for review. Use a provider project approved for your internal legal documents.
-- **Drafts** can be copied or opened in the existing legal request form. Filling the form from chat is a preview. Submission still uses the form's normal controls.
+### Test the Legal Assistant
 
-The Netlify build publishes `dist/` and deploys the assistant function from `netlify/functions/`. The local Node server serves the same assistant endpoint.
+1. Upload a PDF, DOCX, or TXT file in **Documents Vault**.
+2. Open **Legal Assistant → Review a file → Choose a DMS file** and select the saved document.
+3. Ask a question whose answer you can verify in the file. Review and comparison allow up to 2 MB per source. Record lookups work independently of Gemini.
 
----
-
-## 🎭 Active Personas for Demo Testing
-
-Switch personas dynamically using the top-bar **🎭 Persona Selector**:
-- **Monisha** (`Legal Manager`) — Full global control over requests, contracts, legal remarks, vault documents, and audit logs.
-- **Edwin** (`HR Team`) — Submits HR vendor and employment agreements.
-- **Musthafa** (`IT Team`) — Manages cloud infrastructure agreements (AWS MSA).
-- **Bala** (`Staffing Lead`) — Manages staffing framework contracts.
-- **Prem** (`Finance`) — Handles payment processing and gateway agreements.
-- **Vinoth** (`Engineering`) — Manages vendor NDAs and open-source compliance.
+The Node server serves both the web app and its API. In production, place it on a network that can reach PostgreSQL and use HTTPS. For HTTPS terminated by a reverse proxy, preserve the original Host header and set `DMS_HTTPS=true` on the Node server.
 
 ---
 

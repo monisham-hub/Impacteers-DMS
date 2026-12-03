@@ -5,7 +5,6 @@
 
 import { db } from './db.js';
 import { authService } from './services/authService.js';
-import { app as firebaseApp, analytics as firebaseAnalytics, auth } from './firebaseConfig.js';
 import { requestService } from './services/requestService.js';
 import { documentService } from './services/documentService.js';
 import { contractService } from './services/contractService.js';
@@ -54,6 +53,29 @@ class App {
       this.handleRoute();
     });
 
+    window.addEventListener('dms:save-error', event => {
+      const message = document.createElement('span');
+      message.textContent = event.detail;
+      Toast.error(message.innerHTML);
+      if (authService.isLoggedIn()) this.handleRoute();
+    });
+    window.addEventListener('focus', async () => {
+      if (!authService.isLoggedIn() || document.getElementById('active-modal-backdrop') ||
+          document.activeElement?.matches('input, textarea, select') ||
+          this.currentRoute === 'create-request') return;
+      try {
+        await db.enqueue(() => db.flush());
+        const { user, changed } = await db.refresh();
+        authService.currentUser = user;
+        if (changed) this.handleRoute();
+      } catch (error) {
+        if (error.status === 401) {
+          authService.currentUser = null;
+          db.clear();
+          this.handleRoute();
+        }
+      }
+    });
     window.addEventListener('hashchange', () => this.handleRoute());
     window.addEventListener('auth:changed', () => {
       this.handleRoute();
@@ -70,23 +92,7 @@ class App {
   }
 
   bindWindowGlobals() {
-    // Quick Demo Logins
-    window.quickLogin = async (userIdOrEmail) => {
-      try {
-        let email = userIdOrEmail;
-        const targetUser = db.data.users.find(
-          u => u.id === userIdOrEmail || u.email.toLowerCase() === userIdOrEmail.toLowerCase()
-        );
-        if (targetUser) {
-          email = targetUser.email;
-        }
-        const user = await authService.login(email, 'test@123');
-        Toast.success(`Signed in as ${user.name} (${user.tagline || user.roleLabel})`);
-        window.location.hash = '#/dashboard';
-      } catch (e) {
-        Toast.error(e.message);
-      }
-    };
+
 
     // Logout confirmation
     window.confirmLogout = () => {
@@ -104,8 +110,13 @@ class App {
         size: 'sm'
       });
 
-      document.getElementById('confirm-logout-btn').addEventListener('click', () => {
-        authService.logout();
+      document.getElementById('confirm-logout-btn').addEventListener('click', async () => {
+        try {
+          await authService.logout();
+        } catch {
+          Toast.error('Could not end your session. Try again.');
+          return;
+        }
         Modal.close();
         Toast.info('Logged out successfully.');
         window.location.hash = '#/login';
@@ -757,25 +768,13 @@ class App {
       }
     };
 
-    window.userDownloadApprovedDoc = (requestId) => {
-      const requests = db.data.access_requests || [];
-      const req = requests.find(r => r.id === requestId);
-      if (!req || req.status !== 'APPROVED') {
+    window.userDownloadApprovedDoc = async requestId => {
+      const request = db.data.access_requests.find(record => record.id === requestId);
+      if (!request || request.status !== 'APPROVED' || !request.targetItem?.documentId) {
         Toast.error('Download permission not approved.');
         return;
       }
-
-      const docName = req.targetItem?.documentName || 'Document.pdf';
-      const fileUrl = req.targetItem?.fileUrl;
-
-      // Trigger actual or generated download
-      const a = document.createElement('a');
-      a.href = fileUrl || 'data:text/plain;charset=utf-8,' + encodeURIComponent(`Authorized Copy of ${docName}\nImpacteers DMS Access Authorization: ${req.requestId}\nAuthorized for: ${req.userEmail}\nDepartment: ${req.departmentName}`);
-      a.download = docName.endsWith('.pdf') || docName.endsWith('.docx') ? docName : `${docName}.pdf`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      Toast.success(`Downloading authorized document: ${docName}`);
+      await window.downloadVaultFileById(encodeURIComponent(request.targetItem.documentId));
     };
   }
 
@@ -896,7 +895,7 @@ class App {
       mainContent.innerHTML = renderAuditLogsPage();
     } else if (route === 'settings') {
       mainContent.innerHTML = renderAdminSettingsPage();
-      this.setupSettingsEvents();
+
     } else if (route === 'access' || route === 'legal-admin') {
       mainContent.innerHTML = renderAccessManagementPage(this.currentAccessFilters || {});
     } else if (route === 'about') {
@@ -1010,8 +1009,8 @@ class App {
           return;
         }
 
-        if (password.length < 6) {
-          Toast.error('Password must be at least 6 characters.');
+        if (password.length < 12) {
+          Toast.error('Password must be at least 12 characters.');
           return;
         }
 
@@ -1161,13 +1160,11 @@ class App {
         submit.disabled = true;
         try {
           const recordId = `req-${crypto.randomUUID()}`;
-          const requestorUid = auth.currentUser?.uid;
-          const userDepartment = authService.getCurrentUser()?.departmentId;
-          const departmentId = db.data.departments.find(department => department.id === userDepartment)?.id;
+          const requestorUid = authService.getCurrentUser()?.id;
           const attachedDocument = file ? {
             name: file.name, size: `${Math.round(file.size / 1024)} KB`,
             uploadedAt: new Date().toISOString(),
-            ...await storeDmsFile('requests', recordId, file, { requestorUid, departmentId })
+            ...await storeDmsFile('requests', recordId, file)
           } : null;
           const req = await requestService.createRequest({
             title, requestType: type, priority, requiredByDate: date, description,
@@ -1272,7 +1269,7 @@ class App {
           try {
             const request = requestService.getRequestById(requestId);
             if (!request || !authService.isLegalManager()) throw new Error('You cannot upload a reviewed file for this request.');
-            const storage = file ? await storeDmsFile('requests', request.id, file, request) : {};
+            const storage = file ? await storeDmsFile('requests', request.id, file) : {};
             await requestService.uploadReviewedDocument(request.id, {
               name: file?.name || defaultName,
               size: file ? `${Math.round(file.size / 1024)} KB` : '2.4 MB',
@@ -1350,7 +1347,7 @@ class App {
           try {
             const request = requestService.getRequestById(requestId);
             if (!request || !authService.canMutate()) throw new Error('You cannot upload a signed file for this request.');
-            const storage = await storeDmsFile('requests', request.id, file, request);
+            const storage = await storeDmsFile('requests', request.id, file);
             await requestService.uploadFinalSignedDocument(request.id, {
               name: file.name, size: `${Math.round(file.size / 1024)} KB`, commentText, ...storage
             });
@@ -1393,10 +1390,10 @@ class App {
     const addDocBtn = document.getElementById('btn-vault-add-doc');
     if (addDocBtn) {
       addDocBtn.addEventListener('click', () => {
-        Modal.open({
+        const modal = Modal.open({
           title: '📁 Add Document to Central Vault',
           contentHtml: `
-            <div>
+            <form id="vault-upload-form" novalidate>
               <!-- 1. Document Title -->
               <div class="form-group" style="margin-bottom: 16px;">
                 <label class="form-label" style="font-size: 13px; font-weight: 600; color: #0F172A;">
@@ -1483,41 +1480,59 @@ class App {
                 </label>
                 <input type="date" id="vault-effective-date" class="form-input" value="${new Date().toISOString().split('T')[0]}" />
               </div>
-            </div>
+            </form>
           `,
           footerHtml: `
-            <button class="btn btn-secondary" onclick="window.activeModalClose()">Cancel</button>
-            <button class="btn btn-primary" id="confirm-vault-save-btn">Save Document to Vault</button>
+            <p id="vault-save-status" class="vault-save-status" role="status" aria-live="polite"></p>
+            <button class="btn btn-secondary" type="button" id="vault-cancel-btn">Cancel</button>
+            <button class="btn btn-primary" type="submit" form="vault-upload-form" id="confirm-vault-save-btn">Save Document to Vault</button>
           `,
           size: 'md'
         });
 
-        document.getElementById('confirm-vault-save-btn').addEventListener('click', async event => {
-          const title = document.getElementById('vault-doc-title').value;
-          const type = document.getElementById('vault-doc-type').value;
-          const scope = document.getElementById('vault-doc-scope').value;
-          const targetDeptSelect = document.getElementById('vault-target-dept');
-          const targetDept = Array.from(targetDeptSelect.selectedOptions).map(opt => opt.value);
-          const effDate = document.getElementById('vault-effective-date').value;
-          const fileInput = document.getElementById('vault-file-input');
+        const form = modal.container.querySelector('#vault-upload-form');
+        const dialog = modal.container.closest('.modal-content');
+        const button = dialog.querySelector('#confirm-vault-save-btn');
+        const status = dialog.querySelector('#vault-save-status');
+        const setStatus = (message, isError = false) => {
+          status.textContent = message;
+          status.classList.toggle('vault-save-error', isError);
+        };
+        let uploaded;
 
-          if (!title.trim()) {
-            Toast.error('Please enter a document title.');
+        dialog.querySelector('#vault-cancel-btn').addEventListener('click', modal.close);
+        form.addEventListener('submit', async event => {
+          event.preventDefault();
+          if (button.disabled) return;
+          const title = form.querySelector('#vault-doc-title').value.trim();
+          const type = form.querySelector('#vault-doc-type').value;
+          const scope = form.querySelector('#vault-doc-scope').value;
+          const targetDept = Array.from(form.querySelector('#vault-target-dept').selectedOptions, option => option.value);
+          const effDate = form.querySelector('#vault-effective-date').value;
+          const file = form.querySelector('#vault-file-input').files[0];
+
+          if (!title || !type || !file || (scope === 'SPECIFIC_DEPT' && !targetDept.length)) {
+            const error = !title ? 'Enter a document title.' : !type ? 'Choose a document category.' :
+              !file ? 'Choose a file to upload.' : 'Choose at least one department.';
+            setStatus(error, true);
             return;
           }
 
-          const file = fileInput?.files[0];
-          if (!file || (scope === 'SPECIFIC_DEPT' && !targetDept.length)) {
-            Toast.error(!file ? 'Choose the document file to store.' : 'Choose at least one department.');
-            return;
-          }
-          const button = event.currentTarget;
           button.disabled = true;
+          form.setAttribute('aria-busy', 'true');
+          button.textContent = 'Saving…';
+          setStatus('Checking vault access and uploading the file…');
           try {
-            const recordId = `doc-${crypto.randomUUID()}`;
-            const storage = await storeDmsFile('documents', recordId, file, { sharingTarget: scope, targetDept });
+            const owner = authService.getCurrentUser()?.id;
+            const shareKey = JSON.stringify([owner, scope, targetDept]);
+            if (uploaded?.file !== file || uploaded.shareKey !== shareKey) {
+              const recordId = `doc-${crypto.randomUUID()}`;
+              const storage = await storeDmsFile('documents', recordId, file);
+              uploaded = { file, shareKey, recordId, storage };
+            }
+            setStatus('File uploaded. Saving the vault record to PostgreSQL…');
             await documentService.addVaultDocument({
-              title: title.trim(),
+              title,
               documentType: type,
               fileName: file.name,
               fileSize: `${Math.round(file.size / 1024)} KB`,
@@ -1525,45 +1540,29 @@ class App {
               targetDepartmentId: targetDept,
               effectiveDate: effDate,
               status: 'Executed',
-              recordId,
-              ...storage
+              recordId: uploaded.recordId,
+              ...uploaded.storage
             });
-            Modal.close();
-            Toast.success(`"${title}" added to the vault.`);
-            this.handleRoute();
+            if (dialog.isConnected && dialog.closest('.modal-backdrop').classList.contains('open')) modal.close();
+            Toast.success('Document added to the vault.');
           } catch (error) {
-            Toast.error(error.message);
+            setStatus(error.message, true);
+            if (!dialog.isConnected || !dialog.closest('.modal-backdrop').classList.contains('open')) {
+              Toast.error('The document could not be saved to the vault.');
+            }
           } finally {
             button.disabled = false;
+            form.removeAttribute('aria-busy');
+            button.textContent = 'Save Document to Vault';
           }
         });
       });
     }
   }
 
-  setupSettingsEvents() {
-    const resetBtn = document.getElementById('reset-database-btn');
-
-    if (resetBtn) {
-      resetBtn.addEventListener('click', () => {
-        if (confirm('Are you sure you want to reset the enterprise database to its original state?')) {
-          db.reset();
-          Toast.success('Database has been reset.');
-          this.handleRoute();
-        }
-      });
-    }
-  }
 }
 
-// Hydrate live data from Firestore BEFORE initializing App to ensure zero stale data or race condition
-const initApp = async () => {
-  try {
-    await db.fetchFromFirestore();
-  } catch (e) {
-    console.warn('Initial Firestore hydration notice:', e);
-  }
-  db.initRealtimeSync();
+const initApp = () => {
   window.impacteersApp = new App();
 };
 

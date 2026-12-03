@@ -1,4 +1,3 @@
-import { auth } from '../firebaseConfig.js';
 import { authService } from './authService.js';
 import { documentService } from './documentService.js';
 import { contractService } from './contractService.js';
@@ -163,11 +162,9 @@ class LegalAssistantService {
   }
 
   async generate({ question, mode, history, files = [] }) {
-    if (!auth.currentUser) throw new Error('Sign in again to use AI review and drafting.');
-    const token = await auth.currentUser.getIdToken();
     const response = await fetch('/api/assistant', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         question, mode, history: history.slice(-8), files: files.map(({ mimeType, data }) => ({ mimeType, data }))
       })

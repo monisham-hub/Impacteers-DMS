@@ -1136,6 +1136,17 @@ div:has(> iframe[src*="netlify"]) {
   font-size: 13px;
 }
 
+.legal-chat-sources {
+  margin-top: 6px;
+  font-size: 12px;
+  color: #475569;
+}
+
+.legal-chat-sources summary {
+  cursor: pointer;
+  width: fit-content;
+}
+
 .legal-chat-results {
   margin: 8px 0;
   padding-left: 20px;
@@ -1170,4 +1181,23 @@ div:has(> iframe[src*="netlify"]) {
   .legal-chat-file label {
     flex-basis: 100%;
   }
+}
+
+.modal-footer:has(.vault-save-status) {
+  flex-wrap: wrap;
+}
+
+.vault-save-status {
+  flex-basis: 100%;
+  color: #334155;
+  font-size: 13px;
+  margin: 0;
+}
+
+.vault-save-status:empty {
+  display: none;
+}
+
+.vault-save-error {
+  color: #b91c1c;
 }

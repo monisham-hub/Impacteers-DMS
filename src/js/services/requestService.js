@@ -83,15 +83,10 @@ class RequestService {
     }
 
     const dept = db.data.departments.find(d => d.id === user.departmentId) || db.data.departments[0];
-    const currentYear = new Date().getFullYear();
-    const count = db.data.requests.length + 1;
-    const formattedNum = String(count).padStart(4, '0');
-    const newRequestId = `LEG-${currentYear}-${formattedNum}`;
     const newId = recordId || `req-${crypto.randomUUID()}`;
 
     const newRequest = {
       id: newId,
-      requestId: newRequestId,
       title: title.trim(),
       requestType,
       priority: priority || 'MEDIUM',
@@ -117,10 +112,8 @@ class RequestService {
       updatedAt: new Date().toISOString()
     };
 
-    const safeRequest = JSON.parse(JSON.stringify(newRequest)); // Ensure no undefined values which crash Firestore
-    if (attachedDocument?.storagePath) {
-      await db.commitFileRecords([{ collectionName: 'requests', data: safeRequest }]);
-    }
+    const [{ data: safeRequest }] = await db.commitFileRecords([{ collectionName: 'requests', data: newRequest }]);
+    const newRequestId = safeRequest.requestId;
     const existing = db.data.requests.findIndex(request => request.id === safeRequest.id);
     if (existing === -1) db.data.requests.unshift(safeRequest);
     else db.data.requests[existing] = safeRequest;
@@ -138,7 +131,6 @@ class RequestService {
     });
 
     db.saveToStorage();
-    if (!attachedDocument?.storagePath) db.syncToFirestore('requests', safeRequest.id, safeRequest);
 
     // Notify Monisha
     notificationService.send({
@@ -155,8 +147,8 @@ class RequestService {
       target: newRequestId
     });
 
-    window.dispatchEvent(new CustomEvent('request:created', { detail: newRequest }));
-    return newRequest;
+    window.dispatchEvent(new CustomEvent('request:created', { detail: safeRequest }));
+    return safeRequest;
   }
 
   /**
@@ -185,7 +177,6 @@ class RequestService {
     });
 
     db.saveToStorage();
-    if (typeof req !== 'undefined') db.syncToFirestore('requests', req.id, req);
 
     notificationService.send({
       userId: req.requestorId,
@@ -234,7 +225,6 @@ class RequestService {
     });
 
     db.saveToStorage();
-    if (typeof req !== 'undefined') db.syncToFirestore('requests', req.id, req);
 
     notificationService.send({
       userId: req.requestorId,
@@ -291,7 +281,6 @@ class RequestService {
     });
 
     db.saveToStorage();
-    if (typeof req !== 'undefined') db.syncToFirestore('requests', req.id, req);
 
     notificationService.send({
       userId: req.requestorId,
@@ -378,7 +367,6 @@ class RequestService {
 
     req.updatedAt = new Date().toISOString();
     db.saveToStorage();
-    if (typeof req !== 'undefined') db.syncToFirestore('requests', req.id, req);
 
     window.dispatchEvent(new CustomEvent('request:updated', { detail: req }));
     return req;
@@ -415,7 +403,6 @@ class RequestService {
     });
 
     db.saveToStorage();
-    if (typeof req !== 'undefined') db.syncToFirestore('requests', req.id, req);
 
     notificationService.send({
       userId: req.requestorId,
@@ -447,7 +434,6 @@ class RequestService {
     req.updatedAt = new Date().toISOString();
 
     db.saveToStorage();
-    if (typeof req !== 'undefined') db.syncToFirestore('requests', req.id, req);
     window.dispatchEvent(new CustomEvent('request:updated', { detail: req }));
     return remark;
   }
@@ -503,7 +489,6 @@ class RequestService {
     });
 
     db.saveToStorage();
-    if (!storagePath) db.syncToFirestore('requests', req.id, req);
 
     notificationService.send({
       userId: req.requestorId,
@@ -547,7 +532,6 @@ class RequestService {
     });
 
     db.saveToStorage();
-    if (typeof req !== 'undefined') db.syncToFirestore('requests', req.id, req);
 
     notificationService.send({
       userId: req.requestorId,
@@ -617,7 +601,6 @@ class RequestService {
     if (local) Object.assign(local, { finalDocument, status, updatedAt });
     if (newDoc && !db.data.documents.some(record => record.id === newDoc.id)) {
       db.data.documents.unshift(newDoc);
-      if (!storagePath) db.syncToFirestore('documents', newDoc.id, newDoc);
     }
 
     db.data.comments.push({
@@ -632,7 +615,6 @@ class RequestService {
     });
 
     db.saveToStorage();
-    if (!storagePath) db.syncToFirestore('requests', req.id, req);
 
     notificationService.send({
       userId: 'usr-monisha',
@@ -705,7 +687,6 @@ class RequestService {
     });
 
     db.saveToStorage();
-    if (typeof req !== 'undefined') db.syncToFirestore('requests', req.id, req);
 
     notificationService.send({
       userId: req.requestorId,
@@ -750,7 +731,6 @@ class RequestService {
     db.data.comments.push(comment);
     req.updatedAt = new Date().toISOString();
     db.saveToStorage();
-    if (typeof req !== 'undefined') db.syncToFirestore('requests', req.id, req);
 
     if (!comment.isInternalLegalOnly) {
       if (authService.isLegalManager()) {

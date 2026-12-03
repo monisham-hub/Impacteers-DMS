@@ -11,6 +11,7 @@ class NotificationService {
    * Send notification to a specific user
    */
   send({ userId, title, message, category = 'GENERAL', linkUrl = '' }) {
+    if (!userId) return null;
     const notif = {
       id: `notif-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
       userId,
@@ -36,7 +37,7 @@ class NotificationService {
    */
   broadcastToLegal({ title, message, category = 'REQUEST', linkUrl = '' }) {
     const legalUsers = db.data.users.filter(
-      u => u.role === 'SUPER_ADMIN' || u.role === 'LEGAL_ADMIN' || u.role === 'LEGAL_MEMBER'
+      u => u.role === 'LEGAL_MANAGER' || u.role === 'LEGAL_ADMIN'
     );
     legalUsers.forEach(u => {
       this.send({ userId: u.id, title, message, category, linkUrl });
